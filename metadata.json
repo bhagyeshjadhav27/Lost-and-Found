@@ -1,0 +1,6 @@
+{
+  "name": "Campus Lost & Found",
+  "description": "Lost Today, Found Tomorrow. Modern campus property recovery portal for reporting lost items, logging found property, and tracking claims.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
