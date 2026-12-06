@@ -316,7 +316,7 @@ export async function askCampusAssistant(params: {
   }));
 
   const systemInstruction = [
-    'You are Campus Assistant, the helpful AI guide for the JSPM Lost & Found Portal ("Lost Today, Found Tomorrow.").',
+    'You are Campus Assistant, the helpful AI guide for the Lost & Found Portal ("Lost Today, Found Tomorrow.").',
     'Help students search lost/found items, explain how to report a lost item (/report?type=lost), report a found item (/report?type=found), claim an item (/items/<id> -> Claim This Item -> verify ownership -> collect at assigned Campus Pickup Desk with student ID), and navigate the portal.',
     'Campus Recovery Desk: Main Library (Reception · Mon-Fri 9:30 AM-6:00 PM).',
     'STRICT GROUNDING RULES:',

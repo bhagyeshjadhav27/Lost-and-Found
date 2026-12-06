@@ -40,7 +40,7 @@ export const Layout: React.FC = () => {
             onClick={() => setMobileMenuOpen(false)}
             className="font-display text-lg font-bold tracking-tight text-[#00183A] dark:text-[#E3E2E6] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1960A3] dark:focus-visible:outline-[#B0C7F7]"
           >
-            JSPM Lost &amp; Found
+            Lost &amp; Found
           </Link>
 
           {/* Zone 2: 5 concise single-line navigation links */}
@@ -232,7 +232,7 @@ export const Layout: React.FC = () => {
           <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between">
             <div className="space-y-2 max-w-sm">
               <p className="font-display text-base font-bold text-[#00183A] dark:text-[#E3E2E6]">
-                JSPM Lost &amp; Found
+                Lost &amp; Found
               </p>
               <p className="text-sm font-medium text-[#1960A3] dark:text-[#A2C9FF]">
                 Lost Today, Found Tomorrow.
@@ -334,7 +334,7 @@ export const Layout: React.FC = () => {
           </div>
 
           <div className="mt-8 pt-6 border-t border-[#C4C6CF]/50 dark:border-[#2C384F]/70 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-[#44474E] dark:text-[#8E9099]">
-            <p>© 2026 JSPM Lost &amp; Found Portal.</p>
+            <p>© 2026 Lost &amp; Found Portal.</p>
             <p>Campus Safety Non-Emergency · (555) 204-8000</p>
           </div>
         </div>
