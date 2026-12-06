@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { requireFirebaseAuth } from './server/authVerify.ts';
+import { type AuthenticatedRequest, requireFirebaseAuth } from './server/authVerify.ts';
 import {
   askCampusAssistant,
   checkGeminiHealth,
@@ -17,12 +19,48 @@ const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-]);
+const UPLOADS_ROOT = path.resolve(__dirname, 'uploads');
+const SAFE_UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_UPLOAD_FILE_RE = /^[a-zA-Z0-9_-]+\.(jpg|png|webp|gif)$/;
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+const ALLOWED_MIME_TYPES = new Set(Object.keys(MIME_TO_EXT));
+
+function hasMatchingImageMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (buf.length < 12) return false;
+  switch (mimeType) {
+    case 'image/jpeg':
+      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    case 'image/png':
+      return (
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      );
+    case 'image/gif': {
+      const header = buf.subarray(0, 6).toString('ascii');
+      return header === 'GIF87a' || header === 'GIF89a';
+    }
+    case 'image/webp':
+      return (
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    default:
+      return false;
+  }
+}
 
 // Simple sliding-window per-IP rate limiter for AI endpoints
 const rateBucket = new Map<string, number[]>();
@@ -70,7 +108,7 @@ function sanitizeItemInput(raw: unknown): SanitizedItemForAI | null {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '8mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   // Health & Gemini connectivity check
   app.get('/api/ai/health', async (req, res) => {
@@ -209,6 +247,108 @@ async function startServer() {
         err instanceof Error ? err.message : 'Campus Assistant failed to respond.';
       res.status(500).json({ error: message });
     }
+  });
+
+  // Authenticated item image upload fallback (used when Firebase Storage bucket returns 404)
+  app.post(
+    '/api/uploads/item-image',
+    checkRateLimit,
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const uid = req.firebaseUid;
+        if (!uid || !SAFE_UID_RE.test(uid)) {
+          res.status(401).json({ error: 'Invalid authenticated user identifier.' });
+          return;
+        }
+
+        const { mimeType, base64Data } = req.body as {
+          mimeType?: string;
+          base64Data?: string;
+        };
+
+        if (typeof mimeType !== 'string' || !ALLOWED_MIME_TYPES.has(mimeType)) {
+          res.status(400).json({
+            error: 'Unsupported image format. Please upload JPG, PNG, WebP, or GIF.',
+          });
+          return;
+        }
+
+        if (typeof base64Data !== 'string' || base64Data.trim().length === 0) {
+          res.status(400).json({ error: 'Missing image payload.' });
+          return;
+        }
+
+        const cleanedBase64 = base64Data.replace(/\s+/g, '');
+        if (!/^[A-Za-z0-9+/=]+$/.test(cleanedBase64)) {
+          res.status(400).json({ error: 'Malformed base64 image payload.' });
+          return;
+        }
+
+        const buffer = Buffer.from(cleanedBase64, 'base64');
+        if (buffer.length === 0) {
+          res.status(400).json({ error: 'Uploaded image file is empty.' });
+          return;
+        }
+        if (buffer.length > MAX_IMAGE_BYTES) {
+          res.status(400).json({ error: 'Image exceeds the 5 MB upload limit.' });
+          return;
+        }
+
+        if (!hasMatchingImageMagicBytes(buffer, mimeType)) {
+          res.status(400).json({
+            error: 'Image file contents do not match the declared image format.',
+          });
+          return;
+        }
+
+        const ext = MIME_TO_EXT[mimeType];
+        const userDir = path.resolve(UPLOADS_ROOT, uid);
+        if (!userDir.startsWith(UPLOADS_ROOT + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload directory.' });
+          return;
+        }
+
+        await fs.promises.mkdir(userDir, { recursive: true });
+        const fileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+        const targetPath = path.resolve(userDir, fileName);
+        if (!targetPath.startsWith(userDir + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload file path.' });
+          return;
+        }
+
+        await fs.promises.writeFile(targetPath, buffer);
+        res.status(200).json({ url: `/api/uploads/${uid}/${fileName}` });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to store uploaded item image.';
+        res.status(500).json({ error: message });
+      }
+    }
+  );
+
+  // Serve validated uploaded item photos safely
+  app.get('/api/uploads/:userId/:fileName', (req, res) => {
+    const { userId, fileName } = req.params;
+    if (!SAFE_UID_RE.test(userId) || !SAFE_UPLOAD_FILE_RE.test(fileName)) {
+      res.status(404).json({ error: 'Image not found.' });
+      return;
+    }
+
+    const targetPath = path.resolve(UPLOADS_ROOT, userId, fileName);
+    if (!targetPath.startsWith(UPLOADS_ROOT + path.sep)) {
+      res.status(404).json({ error: 'Image not found.' });
+      return;
+    }
+
+    if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) {
+      res.status(404).json({ error: 'Image not found.' });
+      return;
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(targetPath);
   });
 
   if (process.env.NODE_ENV !== 'production') {

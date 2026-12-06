@@ -95,7 +95,8 @@ if (isFirebaseConfigured) {
   firestoreDb = firebaseEnv.firestoreDatabaseId
     ? getFirestore(firebaseApp, firebaseEnv.firestoreDatabaseId)
     : getFirestore(firebaseApp);
-  firebaseStorage = getStorage(firebaseApp);
+  const cleanBucket = firebaseEnv.storageBucket!.replace(/^gs:\/\//, '');
+  firebaseStorage = getStorage(firebaseApp, `gs://${cleanBucket}`);
 }
 
 export const app = firebaseApp;

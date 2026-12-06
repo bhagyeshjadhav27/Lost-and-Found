@@ -94,15 +94,26 @@ async function main() {
     );
   }
 
-  // 5. Storage bucket check
-  const storageRes = await fetch(
-    `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(cfg.storageBucket)}/o`
+  // 5. Storage bucket & upload endpoint check
+  const candidateBuckets = Array.from(
+    new Set([cfg.storageBucket, `${cfg.projectId}.firebasestorage.app`, `${cfg.projectId}.appspot.com`])
   );
-  console.log(
-    storageRes.status === 404
-      ? 'Firebase Storage Bucket: NOT INITIALIZED YET in Firebase Console (HTTP 404)'
-      : `Firebase Storage Bucket: REACHABLE (HTTP ${storageRes.status})`
-  );
+  for (const bucket of candidateBuckets) {
+    const listRes = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o`
+    );
+    const uploadRes = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?uploadType=media&name=items/probe-uid/probe.jpg`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: 'probe',
+      }
+    );
+    console.log(
+      `Firebase Storage Bucket (${bucket}): list=HTTP ${listRes.status}, unauth-upload=HTTP ${uploadRes.status}`
+    );
+  }
 }
 
 main()
