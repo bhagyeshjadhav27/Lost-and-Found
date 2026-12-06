@@ -96,7 +96,7 @@ export const ItemDetailPage: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState<ItemCategory>('Electronics');
-  const [editLocation, setEditLocation] = useState<CampusBuilding>('Main Library');
+  const [editLocation, setEditLocation] = useState<CampusBuilding>('Library');
   const [editLocationDetail, setEditLocationDetail] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editDescription, setEditDescription] = useState('');
@@ -108,7 +108,7 @@ export const ItemDetailPage: React.FC = () => {
     if (!item) return;
     setEditName(item.itemName);
     setEditCategory(item.category);
-    setEditLocation(item.location);
+    setEditLocation(CAMPUS_BUILDINGS.includes(item.location) ? item.location : 'Library');
     setEditLocationDetail(item.locationDetail);
     setEditDate(item.date);
     setEditDescription(item.description);
@@ -997,7 +997,7 @@ export const ItemDetailPage: React.FC = () => {
                     type="text"
                     value={sightingMessage}
                     onChange={(e) => setSightingMessage(e.target.value)}
-                    placeholder="e.g., Turned in to Main Library Reception at 4:15 PM"
+                    placeholder="e.g., Turned in to From Where It Lost Reception at 4:15 PM"
                     aria-label="Sighting or handoff note"
                     className="sm:col-span-2 rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3 py-2 text-sm text-[#1B1B1E] dark:text-[#E3E2E6]"
                   />

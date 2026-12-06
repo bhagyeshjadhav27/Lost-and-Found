@@ -14,7 +14,7 @@ const STARTER_PROMPTS = [
   'Are there any found phones or laptops?',
   'How do I report a lost item?',
   'How does the claiming process work?',
-  'Show recently reported items near Main Library',
+  'Show recently reported items near From Where It Lost',
 ];
 
 const INITIAL_MESSAGE: ChatMessageInput = {

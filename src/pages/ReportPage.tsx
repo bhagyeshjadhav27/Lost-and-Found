@@ -38,7 +38,7 @@ export const ReportPage: React.FC = () => {
   const [reportType, setReportType] = useState<ReportType>(initialType);
   const [itemName, setItemName] = useState('');
   const [category, setCategory] = useState<ItemCategory>('Electronics');
-  const [location, setLocation] = useState<CampusBuilding>('Main Library');
+  const [location, setLocation] = useState<CampusBuilding>('Library');
   const [locationDetail, setLocationDetail] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [description, setDescription] = useState('');

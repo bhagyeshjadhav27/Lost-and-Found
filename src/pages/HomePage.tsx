@@ -108,10 +108,10 @@ export const HomePage: React.FC = () => {
               <div className="absolute inset-0 bg-gradient-to-t from-[#0A0E15]/85 via-[#0A0E15]/20 to-transparent" />
               <div className="absolute bottom-0 left-0 right-0 p-6 text-[#FFFFFF]">
                 <p className="text-xs font-medium text-[#D7E3FF]">
-                  Main Library &amp; Campus Safety Network
+                  From Where It Lost &amp; Campus Safety Network
                 </p>
                 <p className="mt-1 font-display text-lg font-semibold">
-                  Main Library Reception pickup desk open Monday through Friday.
+                  From Where It Lost Reception pickup desk open Monday through Friday.
                 </p>
               </div>
             </div>

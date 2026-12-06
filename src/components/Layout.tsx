@@ -238,7 +238,7 @@ export const Layout: React.FC = () => {
                 Lost Today, Found Tomorrow.
               </p>
               <p className="text-xs leading-relaxed text-[#44474E] dark:text-[#C4C6CF]">
-                Centralized campus property recovery portal managed in coordination with Campus Safety and Main Library Reception.
+                Centralized campus property recovery portal managed in coordination with Campus Safety and From Where It Lost Reception.
               </p>
             </div>
 

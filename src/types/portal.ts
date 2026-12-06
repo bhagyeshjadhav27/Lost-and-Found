@@ -10,13 +10,7 @@ export type ItemCategory =
   | 'Books & Notes'
   | 'Accessories';
 
-export type CampusBuilding =
-  | 'Main Library'
-  | 'Student Union'
-  | 'Engineering Quad'
-  | 'Science Center'
-  | 'Recreation Hall'
-  | 'North Dining Commons';
+export type CampusBuilding = 'Library';
 
 export interface ItemTimelineEvent {
   id: string;
@@ -113,7 +107,7 @@ export interface MatchNotification {
 }
 
 export interface CampusDeskInfo {
-  building: CampusBuilding;
+  building: string;
   deskName: string;
   room: string;
   hours: string;

@@ -37,12 +37,8 @@
         "location": {
           "type": "string",
           "enum": [
-            "Main Library",
-            "Student Union",
-            "Engineering Quad",
-            "Science Center",
-            "Recreation Hall",
-            "North Dining Commons"
+            "Library",
+            "From Where It Lost"
           ]
         },
         "locationDetail": { "type": "string", "minLength": 3, "maxLength": 200 },

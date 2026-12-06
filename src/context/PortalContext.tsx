@@ -139,7 +139,7 @@ function mapDocToCampusItem(docId: string, data: Record<string, unknown>): Campu
     category: (data.category as ItemCategory) || 'Accessories',
     description: typeof data.description === 'string' ? data.description : '',
     type: (data.type as ReportType) === 'found' ? 'found' : 'lost',
-    location: (data.location as CampusBuilding) || 'Main Library',
+    location: (data.location as CampusBuilding) || 'Library',
     locationDetail: typeof data.locationDetail === 'string' ? data.locationDetail : '',
     distinguishingFeatures:
       typeof data.distinguishingFeatures === 'string'
@@ -151,7 +151,8 @@ function mapDocToCampusItem(docId: string, data: Record<string, unknown>): Campu
     pickupDesk:
       typeof data.pickupDesk === 'string'
         ? data.pickupDesk
-        : BUILDING_PICKUP_MAP[(data.location as CampusBuilding) || 'Main Library'],
+        : BUILDING_PICKUP_MAP[(data.location as CampusBuilding) || 'Library'] ||
+          'From Where It Lost · Reception',
     reporterDisplayName:
       typeof data.reporterDisplayName === 'string'
         ? data.reporterDisplayName

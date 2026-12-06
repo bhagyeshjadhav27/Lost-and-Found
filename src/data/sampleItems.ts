@@ -11,18 +11,11 @@ export const ITEM_CATEGORIES: ItemCategory[] = [
   'Accessories',
 ];
 
-export const CAMPUS_BUILDINGS: CampusBuilding[] = [
-  'Main Library',
-  'Student Union',
-  'Engineering Quad',
-  'Science Center',
-  'Recreation Hall',
-  'North Dining Commons',
-];
+export const CAMPUS_BUILDINGS: CampusBuilding[] = ['Library'];
 
 export const CAMPUS_DESKS: CampusDeskInfo[] = [
   {
-    building: 'Main Library',
+    building: 'From Where It Lost',
     deskName: 'Library & Recovery Desk',
     room: 'Reception',
     hours: 'Mon–Fri · 9:30 AM – 6:00 PM',
@@ -31,10 +24,5 @@ export const CAMPUS_DESKS: CampusDeskInfo[] = [
 ];
 
 export const BUILDING_PICKUP_MAP: Record<CampusBuilding, string> = {
-  'Main Library': 'Main Library · Reception',
-  'Student Union': 'Main Library · Reception',
-  'Engineering Quad': 'Main Library · Reception',
-  'Science Center': 'Main Library · Reception',
-  'Recreation Hall': 'Main Library · Reception',
-  'North Dining Commons': 'Main Library · Reception',
+  Library: 'From Where It Lost · Reception',
 };
