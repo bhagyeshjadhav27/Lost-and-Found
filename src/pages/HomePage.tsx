@@ -8,7 +8,7 @@ import { CAMPUS_DESKS, HERO_CAMPUS_IMAGE } from '../data/sampleItems';
 type HomeFilterTab = 'all' | 'lost' | 'found' | 'returned';
 
 export const HomePage: React.FC = () => {
-  const { items, stats } = usePortal();
+  const { items, itemsLoading, itemsError, stats } = usePortal();
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<HomeFilterTab>('all');
@@ -65,7 +65,7 @@ export const HomePage: React.FC = () => {
                     type="search"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Search headphones, ID cards, Library, LF-2048..."
+                    placeholder="Search headphones, ID cards, Library..."
                     aria-label="Search lost and found items"
                     className="w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] py-2.5 pl-10 pr-4 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] placeholder-[#74777F] dark:placeholder-[#8E9099] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
                   />
@@ -208,14 +208,38 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        {recentItems.length === 0 ? (
-          <div className="mt-8 rounded-xl border border-[#C4C6CF]/80 dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] p-10 text-center">
-            <p className="font-display text-lg font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
-              No items match this filter yet
+        {itemsLoading ? (
+          <div className="mt-7 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="h-80 rounded-xl border border-[#C4C6CF]/60 dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] animate-pulse"
+              />
+            ))}
+          </div>
+        ) : itemsError ? (
+          <div className="mt-8 rounded-xl border border-[#BA1A1A]/40 dark:border-[#FFB4AB]/40 bg-[#FFFFFF] dark:bg-[#161D2A] p-8 text-center">
+            <p className="font-display text-lg font-semibold text-[#BA1A1A] dark:text-[#FFB4AB]">
+              Could not load listings from Firestore
             </p>
             <p className="mt-1.5 text-sm text-[#44474E] dark:text-[#C4C6CF]">
-              Switch tabs above or browse the full campus directory.
+              {itemsError}
             </p>
+          </div>
+        ) : recentItems.length === 0 ? (
+          <div className="mt-8 rounded-xl border border-[#C4C6CF]/80 dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] p-10 text-center">
+            <p className="font-display text-lg font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
+              No items logged yet
+            </p>
+            <p className="mt-1.5 text-sm text-[#44474E] dark:text-[#C4C6CF]">
+              Sign in and submit the first Lost or Found report to populate the campus directory.
+            </p>
+            <Link
+              to="/report"
+              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#00183A] dark:bg-[#B0C7F7] px-4 py-2 text-sm font-semibold text-[#FFFFFF] dark:text-[#173057]"
+            >
+              Submit Report
+            </Link>
           </div>
         ) : (
           <div className="mt-7 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">

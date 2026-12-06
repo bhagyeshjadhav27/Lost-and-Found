@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { AlertTriangle, LogOut, Menu, Moon, Sun, User, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { usePortal } from '../context/PortalContext';
+import { CampusAssistant } from './CampusAssistant';
+import { NotificationBell } from './NotificationBell';
 
 export const Layout: React.FC = () => {
-  const { theme, toggleTheme } = usePortal();
+  const { user, profile, logout } = useAuth();
+  const { theme, toggleTheme, connectionState, connectionMessage, retryConnection } =
+    usePortal();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
 
@@ -21,6 +26,8 @@ export const Layout: React.FC = () => {
         ? 'text-[#00183A] dark:text-[#B0C7F7] border-[#1960A3] dark:border-[#B0C7F7]'
         : 'text-[#44474E] dark:text-[#C4C6CF] border-transparent hover:text-[#1B1B1E] dark:hover:text-[#E3E2E6] hover:border-[#C4C6CF] dark:hover:border-[#44474E]'
     }`;
+
+  const displayName = profile?.displayName || user?.displayName || user?.email || '';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F7FB] text-[#1B1B1E] dark:bg-[#0F141D] dark:text-[#E3E2E6] transition-colors duration-200">
@@ -58,8 +65,38 @@ export const Layout: React.FC = () => {
             </NavLink>
           </nav>
 
-          {/* Zone 3: Single primary action + mobile menu trigger */}
+          {/* Zone 3: Auth info / notifications / primary action + mobile menu trigger */}
           <div className="flex items-center gap-3 shrink-0">
+            <NotificationBell />
+            {user ? (
+              <div className="hidden lg:flex items-center gap-2 text-xs text-[#44474E] dark:text-[#C4C6CF]">
+                <Link
+                  to="/activity"
+                  className="inline-flex items-center gap-1.5 font-medium text-[#1B1B1E] dark:text-[#E3E2E6] hover:text-[#1960A3] dark:hover:text-[#B0C7F7] max-w-[150px] truncate"
+                  title={user.email || displayName}
+                >
+                  <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{displayName}</span>
+                </Link>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="inline-flex items-center gap-1 font-medium text-[#44474E] dark:text-[#C4C6CF] hover:text-[#BA1A1A] dark:hover:text-[#FFB4AB] whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                className="hidden sm:inline-flex items-center text-sm font-semibold text-[#1960A3] dark:text-[#B0C7F7] hover:underline whitespace-nowrap shrink-0"
+              >
+                Sign In
+              </Link>
+            )}
+
             <Link
               to="/report"
               className="hidden sm:inline-flex items-center justify-center rounded-lg bg-[#00183A] dark:bg-[#B0C7F7] px-4 py-2 text-sm font-semibold text-[#FFFFFF] dark:text-[#173057] hover:bg-[#132D54] dark:hover:bg-[#D3E4FF] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1960A3] dark:focus-visible:outline-[#B0C7F7]"
@@ -118,7 +155,32 @@ export const Layout: React.FC = () => {
               >
                 My Activity
               </Link>
-              <div className="pt-2 mt-2 border-t border-[#C4C6CF]/50 dark:border-[#2C384F]">
+              <div className="pt-2 mt-2 border-t border-[#C4C6CF]/50 dark:border-[#2C384F] space-y-2">
+                {user ? (
+                  <div className="flex items-center justify-between px-3 py-1.5 text-xs text-[#44474E] dark:text-[#C4C6CF]">
+                    <span className="truncate font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
+                      {displayName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void logout();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="font-semibold text-[#BA1A1A] dark:text-[#FFB4AB]"
+                    >
+                      Sign Out
+                    </button>
+                  </div>
+                ) : (
+                  <Link
+                    to="/login"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex w-full items-center justify-center rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] px-4 py-2 text-sm font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]"
+                  >
+                    Sign In / Register
+                  </Link>
+                )}
                 <Link
                   to="/report"
                   onClick={() => setMobileMenuOpen(false)}
@@ -131,6 +193,33 @@ export const Layout: React.FC = () => {
           </div>
         )}
       </header>
+
+      {/* Honest Firebase Configuration / Connection Notice when not connected */}
+      {(connectionState === 'unconfigured' ||
+        connectionState === 'offline' ||
+        connectionState === 'error') && (
+        <div className="border-b border-[#9A5B00]/30 dark:border-[#FBBF24]/30 bg-[#FFE8C2]/40 dark:bg-[#5C3600]/25">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs text-[#5C3600] dark:text-[#FBBF24] sm:px-6 lg:px-8">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {connectionState === 'unconfigured'
+                  ? 'Firebase is not configured yet. Copy .env.example to .env and add your Firebase Console credentials to enable authentication, Firestore, and image storage.'
+                  : connectionMessage || 'Unable to connect to Cloud Firestore.'}
+              </span>
+            </div>
+            {connectionState !== 'unconfigured' && (
+              <button
+                type="button"
+                onClick={() => void retryConnection()}
+                className="font-semibold underline whitespace-nowrap shrink-0"
+              >
+                Retry Connection
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="flex-1">
@@ -184,12 +273,38 @@ export const Layout: React.FC = () => {
 
               <div className="space-y-2.5">
                 <p className="text-xs font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
-                  Pickup Desks
+                  Account
                 </p>
                 <ul className="space-y-2 text-xs text-[#44474E] dark:text-[#C4C6CF]">
-                  <li>Main Library Desk B</li>
-                  <li>Student Union Suite 104</li>
-                  <li>Science Hall North Kiosk</li>
+                  {user ? (
+                    <>
+                      <li className="truncate font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
+                        {user.email}
+                      </li>
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => void logout()}
+                          className="hover:text-[#BA1A1A] dark:hover:text-[#FFB4AB]"
+                        >
+                          Sign Out
+                        </button>
+                      </li>
+                    </>
+                  ) : (
+                    <>
+                      <li>
+                        <Link to="/login" className="hover:text-[#1960A3] dark:hover:text-[#B0C7F7]">
+                          Student Sign In
+                        </Link>
+                      </li>
+                      <li>
+                        <Link to="/register" className="hover:text-[#1960A3] dark:hover:text-[#B0C7F7]">
+                          Student Registration
+                        </Link>
+                      </li>
+                    </>
+                  )}
                 </ul>
               </div>
 
@@ -219,11 +334,13 @@ export const Layout: React.FC = () => {
           </div>
 
           <div className="mt-8 pt-6 border-t border-[#C4C6CF]/50 dark:border-[#2C384F]/70 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-[#44474E] dark:text-[#8E9099]">
-            <p>© 2026 Campus Lost &amp; Found Portal. All local browser data stays on your device.</p>
+            <p>© 2026 Campus Lost &amp; Found Portal.</p>
             <p>Campus Safety Non-Emergency · (555) 204-8000</p>
           </div>
         </div>
       </footer>
+
+      <CampusAssistant />
     </div>
   );
 };

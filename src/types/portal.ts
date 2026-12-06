@@ -20,6 +20,7 @@ export type CampusBuilding =
 
 export interface ItemTimelineEvent {
   id: string;
+  authorId: string;
   timestamp: string;
   actor: string;
   message: string;
@@ -28,6 +29,7 @@ export interface ItemTimelineEvent {
 
 export interface ClaimSubmission {
   id: string;
+  claimantId: string;
   claimantName: string;
   claimantEmail: string;
   studentId: string;
@@ -37,37 +39,77 @@ export interface ClaimSubmission {
 
 export interface CampusItem {
   id: string;
-  type: ReportType;
-  status: ItemStatus;
-  title: string;
+  userId: string;
+  itemName: string;
   category: ItemCategory;
-  building: CampusBuilding;
-  locationDetail: string;
-  dateEvent: string;
-  reportedAt: string;
   description: string;
+  type: ReportType;
+  location: CampusBuilding;
+  locationDetail: string;
   distinguishingFeatures: string;
-  reporterName: string;
-  reporterEmail: string;
+  date: string;
+  imageUrl: string;
+  status: ItemStatus;
   pickupDesk: string;
-  imageUrl?: string;
-  isUserCreated?: boolean;
-  claim?: ClaimSubmission;
-  timeline: ItemTimelineEvent[];
+  reporterDisplayName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface NewReportInput {
   type: ReportType;
-  title: string;
+  itemName: string;
   category: ItemCategory;
-  building: CampusBuilding;
+  location: CampusBuilding;
   locationDetail: string;
-  dateEvent: string;
+  date: string;
   description: string;
   distinguishingFeatures: string;
-  reporterName: string;
-  reporterEmail: string;
+  reporterDisplayName: string;
   imageUrl?: string;
+}
+
+export interface UpdateReportInput {
+  itemName: string;
+  category: ItemCategory;
+  location: CampusBuilding;
+  locationDetail: string;
+  date: string;
+  description: string;
+  distinguishingFeatures: string;
+  imageUrl?: string;
+  status?: ItemStatus;
+}
+
+export type MatchSuggestionStatus = 'suggested' | 'confirmed' | 'dismissed';
+
+export interface MatchSuggestion {
+  id: string;
+  lostItemId: string;
+  foundItemId: string;
+  lostUserId: string;
+  foundUserId: string;
+  lostItemName: string;
+  foundItemName: string;
+  confidenceScore: number;
+  matchReason: string;
+  status: MatchSuggestionStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MatchNotification {
+  id: string;
+  notificationUserId: string;
+  senderUserId: string;
+  lostItemId: string;
+  foundItemId: string;
+  relatedItemId: string;
+  title: string;
+  message: string;
+  confidenceScore: number;
+  isRead: boolean;
+  createdAt: string;
 }
 
 export interface CampusDeskInfo {

@@ -11,7 +11,7 @@ type ViewMode = 'grid' | 'table';
 type SortOrder = 'newest' | 'oldest';
 
 export const BrowsePage: React.FC = () => {
-  const { items } = usePortal();
+  const { items, itemsLoading, itemsError } = usePortal();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
@@ -29,14 +29,14 @@ export const BrowsePage: React.FC = () => {
         if (typeFilter !== 'all' && item.type !== typeFilter) return false;
         if (statusFilter !== 'all' && item.status !== statusFilter) return false;
         if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
-        if (buildingFilter !== 'all' && item.building !== buildingFilter) return false;
+        if (buildingFilter !== 'all' && item.location !== buildingFilter) return false;
         if (q) {
           const haystack = [
             item.id,
-            item.title,
+            item.itemName,
             item.description,
             item.distinguishingFeatures,
-            item.building,
+            item.location,
             item.locationDetail,
             item.category,
           ]
@@ -47,7 +47,7 @@ export const BrowsePage: React.FC = () => {
         return true;
       })
       .sort((a, b) => {
-        const diff = new Date(b.reportedAt).getTime() - new Date(a.reportedAt).getTime();
+        const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
         return sortOrder === 'newest' ? diff : -diff;
       });
   }, [items, query, typeFilter, statusFilter, categoryFilter, buildingFilter, sortOrder]);
@@ -127,7 +127,7 @@ export const BrowsePage: React.FC = () => {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by item name, ID (e.g. LF-2048), building, or description..."
+              placeholder="Search by item name, ID, building, or description..."
               aria-label="Filter items by keyword"
               className="w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] py-2.5 pl-10 pr-4 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] placeholder-[#74777F] dark:placeholder-[#8E9099] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
             />
@@ -253,7 +253,25 @@ export const BrowsePage: React.FC = () => {
       </div>
 
       {/* Results View */}
-      {filteredItems.length === 0 ? (
+      {itemsLoading ? (
+        <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div
+              key={n}
+              className="h-80 rounded-xl border border-[#C4C6CF]/60 dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] animate-pulse"
+            />
+          ))}
+        </div>
+      ) : itemsError ? (
+        <div className="mt-8 rounded-xl border border-[#BA1A1A]/40 dark:border-[#FFB4AB]/40 bg-[#FFFFFF] dark:bg-[#161D2A] p-10 text-center">
+          <h2 className="font-display text-xl font-semibold text-[#BA1A1A] dark:text-[#FFB4AB]">
+            Unable to fetch items from Firestore
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#44474E] dark:text-[#C4C6CF]">
+            {itemsError}
+          </p>
+        </div>
+      ) : filteredItems.length === 0 ? (
         <div className="mt-8 rounded-xl border border-[#C4C6CF]/80 dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] p-12 text-center">
           <h2 className="font-display text-xl font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
             No matching items found
@@ -313,7 +331,7 @@ export const BrowsePage: React.FC = () => {
                       to={`/items/${item.id}`}
                       className="font-semibold text-[#1B1B1E] dark:text-[#E3E2E6] hover:text-[#1960A3] dark:hover:text-[#B0C7F7]"
                     >
-                      {item.title}
+                      {item.itemName}
                     </Link>
                     <p className="text-xs text-[#44474E] dark:text-[#8E9099] truncate max-w-xs">
                       {item.locationDetail}
@@ -323,10 +341,10 @@ export const BrowsePage: React.FC = () => {
                     {item.category}
                   </td>
                   <td className="px-4 py-3 text-xs text-[#1B1B1E] dark:text-[#E3E2E6] whitespace-nowrap">
-                    {item.building}
+                    {item.location}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs tabular-nums text-[#44474E] dark:text-[#C4C6CF] whitespace-nowrap">
-                    {formatShortDate(item.dateEvent)}
+                    {formatShortDate(item.date)}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     <StatusIndicator status={item.status} type={item.type} />

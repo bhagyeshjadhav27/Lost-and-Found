@@ -1,0 +1,359 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'studentId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'studentId', 'createdAt'])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && data.studentId is string && data.studentId.size() >= 4 && data.studentId.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'itemName', 'category', 'description', 'type',
+          'location', 'locationDetail', 'distinguishingFeatures', 'date',
+          'imageUrl', 'status', 'pickupDesk', 'reporterDisplayName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'itemName', 'category', 'description', 'type',
+          'location', 'locationDetail', 'distinguishingFeatures', 'date',
+          'imageUrl', 'status', 'pickupDesk', 'reporterDisplayName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId && isValidId(data.id)
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.itemName is string && data.itemName.size() >= 3 && data.itemName.size() <= 160
+        && data.category in [
+          'Electronics',
+          'Bags & Apparel',
+          'Keys & IDs',
+          'Bottles & Gear',
+          'Books & Notes',
+          'Accessories'
+        ]
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.type in ['lost', 'found']
+        && data.location in [
+          'Main Library',
+          'Student Union',
+          'Engineering Quad',
+          'Science Center',
+          'Recreation Hall',
+          'North Dining Commons'
+        ]
+        && data.locationDetail is string && data.locationDetail.size() >= 3 && data.locationDetail.size() <= 200
+        && data.distinguishingFeatures is string && data.distinguishingFeatures.size() <= 500
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.imageUrl is string && data.imageUrl.size() <= 2048
+        && data.status in ['open', 'pending_claim', 'returned']
+        && data.pickupDesk is string && data.pickupDesk.size() >= 3 && data.pickupDesk.size() <= 200
+        && data.reporterDisplayName is string && data.reporterDisplayName.size() >= 2 && data.reporterDisplayName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClaim(data) {
+      return data.keys().hasAll([
+          'claimantId', 'claimantName', 'claimantEmail',
+          'studentId', 'verificationDetails', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'claimantId', 'claimantName', 'claimantEmail',
+          'studentId', 'verificationDetails', 'createdAt'
+        ])
+        && data.claimantId is string && data.claimantId.size() > 0 && data.claimantId.size() <= 128
+        && data.claimantName is string && data.claimantName.size() >= 2 && data.claimantName.size() <= 100
+        && data.claimantEmail is string && data.claimantEmail.size() >= 5 && data.claimantEmail.size() <= 254
+        && data.studentId is string && data.studentId.size() >= 4 && data.studentId.size() <= 40
+        && data.verificationDetails is string && data.verificationDetails.size() >= 10 && data.verificationDetails.size() <= 1500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidItemUpdate(data) {
+      return data.keys().hasAll(['authorId', 'actor', 'message', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['authorId', 'actor', 'message', 'kind', 'createdAt'])
+        && data.authorId is string && data.authorId.size() > 0 && data.authorId.size() <= 128
+        && data.actor is string && data.actor.size() >= 2 && data.actor.size() <= 100
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 500
+        && data.kind in ['reported', 'claim', 'sighting', 'returned', 'reopened']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMatchSuggestion(data, suggestionId) {
+      return data.keys().hasAll([
+          'id', 'lostItemId', 'foundItemId', 'lostUserId', 'foundUserId',
+          'lostItemName', 'foundItemName', 'confidenceScore', 'matchReason',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'lostItemId', 'foundItemId', 'lostUserId', 'foundUserId',
+          'lostItemName', 'foundItemName', 'confidenceScore', 'matchReason',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == suggestionId && isValidId(data.id)
+        && isValidId(data.lostItemId)
+        && isValidId(data.foundItemId)
+        && data.lostItemId != data.foundItemId
+        && data.lostUserId is string && data.lostUserId.size() > 0 && data.lostUserId.size() <= 128
+        && data.foundUserId is string && data.foundUserId.size() > 0 && data.foundUserId.size() <= 128
+        && data.lostItemName is string && data.lostItemName.size() >= 3 && data.lostItemName.size() <= 160
+        && data.foundItemName is string && data.foundItemName.size() >= 3 && data.foundItemName.size() <= 160
+        && data.confidenceScore is int && data.confidenceScore >= 0 && data.confidenceScore <= 100
+        && data.matchReason is string && data.matchReason.size() >= 5 && data.matchReason.size() <= 600
+        && data.status in ['suggested', 'confirmed', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'notificationUserId', 'senderUserId', 'lostItemId', 'foundItemId',
+          'relatedItemId', 'title', 'message', 'confidenceScore', 'isRead', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'notificationUserId', 'senderUserId', 'lostItemId', 'foundItemId',
+          'relatedItemId', 'title', 'message', 'confidenceScore', 'isRead', 'createdAt'
+        ])
+        && data.id == notificationId && isValidId(data.id)
+        && data.notificationUserId is string && data.notificationUserId.size() > 0 && data.notificationUserId.size() <= 128
+        && data.senderUserId is string && data.senderUserId.size() > 0 && data.senderUserId.size() <= 128
+        && isValidId(data.lostItemId)
+        && isValidId(data.foundItemId)
+        && isValidId(data.relatedItemId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 600
+        && data.confidenceScore is int && data.confidenceScore >= 0 && data.confidenceScore <= 100
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    // Private student profile documents (PII strictly restricted to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studentId']);
+      allow delete: if false;
+    }
+
+    // Public Campus Lost & Found items (strictly PII-free; ownership locked to userId)
+    match /items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+
+      allow create: if isSignedIn()
+        && isValidId(itemId)
+        && isValidItem(incoming(), itemId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(itemId)
+        && isValidItem(incoming(), itemId)
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().id == existing().id
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'itemName', 'category', 'location', 'locationDetail',
+          'distinguishingFeatures', 'date', 'description',
+          'imageUrl', 'status', 'pickupDesk', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidId(itemId)
+        && existing().userId == request.auth.uid;
+
+      // Protected ownership claims subcollection (PII restricted to claimant & report owner)
+      match /claims/{claimId} {
+        allow get: if isSignedIn()
+          && isValidId(itemId)
+          && isValidId(claimId)
+          && (
+            existing().claimantId == request.auth.uid
+            || get(/databases/$(database)/documents/items/$(itemId)).data.userId == request.auth.uid
+          );
+
+        allow list: if isSignedIn()
+          && isValidId(itemId)
+          && (
+            resource.data.claimantId == request.auth.uid
+            || get(/databases/$(database)/documents/items/$(itemId)).data.userId == request.auth.uid
+          );
+
+        allow create: if isSignedIn()
+          && isValidId(itemId)
+          && isValidId(claimId)
+          && isValidClaim(incoming())
+          && incoming().claimantId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/items/$(itemId));
+
+        allow update, delete: if isSignedIn()
+          && isValidId(itemId)
+          && isValidId(claimId)
+          && existing().claimantId == request.auth.uid;
+      }
+
+      // Chronological timeline updates subcollection
+      match /updates/{updateId} {
+        allow get: if isValidId(itemId) && isValidId(updateId);
+        allow list: if isValidId(itemId);
+
+        allow create: if isSignedIn()
+          && isValidId(itemId)
+          && isValidId(updateId)
+          && isValidItemUpdate(incoming())
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/items/$(itemId));
+
+        allow update, delete: if false;
+      }
+    }
+
+    // AI Smart Match Suggestions (accessible only to involved lost/found item owners)
+    match /matchSuggestions/{suggestionId} {
+      allow get: if isSignedIn()
+        && isValidId(suggestionId)
+        && (
+          resource == null
+          || existing().lostUserId == request.auth.uid
+          || existing().foundUserId == request.auth.uid
+        );
+
+      allow list: if isSignedIn()
+        && (
+          resource.data.lostUserId == request.auth.uid
+          || resource.data.foundUserId == request.auth.uid
+        );
+
+      allow create: if isSignedIn()
+        && isValidId(suggestionId)
+        && isValidMatchSuggestion(incoming(), suggestionId)
+        && incoming().status == 'suggested'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().lostUserId == request.auth.uid || incoming().foundUserId == request.auth.uid)
+        && exists(/databases/$(database)/documents/items/$(incoming().lostItemId))
+        && exists(/databases/$(database)/documents/items/$(incoming().foundItemId))
+        && get(/databases/$(database)/documents/items/$(incoming().lostItemId)).data.userId == incoming().lostUserId
+        && get(/databases/$(database)/documents/items/$(incoming().foundItemId)).data.userId == incoming().foundUserId;
+
+      allow update: if isSignedIn()
+        && isValidId(suggestionId)
+        && isValidMatchSuggestion(incoming(), suggestionId)
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid)
+        && incoming().id == existing().id
+        && incoming().lostItemId == existing().lostItemId
+        && incoming().foundItemId == existing().foundItemId
+        && incoming().lostUserId == existing().lostUserId
+        && incoming().foundUserId == existing().foundUserId
+        && incoming().lostItemName == existing().lostItemName
+        && incoming().foundItemName == existing().foundItemName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'confidenceScore', 'matchReason', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidId(suggestionId)
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid);
+    }
+
+    // Smart Match Notifications (strictly scoped to recipient user)
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && (
+          resource == null
+          || existing().notificationUserId == request.auth.uid
+        );
+
+      allow list: if isSignedIn()
+        && resource.data.notificationUserId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().senderUserId == request.auth.uid
+        && incoming().isRead == false
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/items/$(incoming().lostItemId))
+        && exists(/databases/$(database)/documents/items/$(incoming().foundItemId))
+        && (
+          (
+            get(/databases/$(database)/documents/items/$(incoming().lostItemId)).data.userId == incoming().notificationUserId
+            && get(/databases/$(database)/documents/items/$(incoming().foundItemId)).data.userId == request.auth.uid
+          ) || (
+            get(/databases/$(database)/documents/items/$(incoming().foundItemId)).data.userId == incoming().notificationUserId
+            && get(/databases/$(database)/documents/items/$(incoming().lostItemId)).data.userId == request.auth.uid
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && existing().notificationUserId == request.auth.uid
+        && incoming().notificationUserId == existing().notificationUserId
+        && incoming().senderUserId == existing().senderUserId
+        && incoming().lostItemId == existing().lostItemId
+        && incoming().foundItemId == existing().foundItemId
+        && incoming().relatedItemId == existing().relatedItemId
+        && incoming().title == existing().title
+        && incoming().message == existing().message
+        && incoming().confidenceScore == existing().confidenceScore
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+
+      allow delete: if isSignedIn()
+        && isValidId(notificationId)
+        && existing().notificationUserId == request.auth.uid;
+    }
+  }
+}

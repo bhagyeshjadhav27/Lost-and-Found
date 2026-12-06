@@ -1,45 +1,59 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ImagePlus, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ImagePlus, Loader2, Sparkles, Trash2 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { usePortal } from '../context/PortalContext';
 import {
   BUILDING_PICKUP_MAP,
   CAMPUS_BUILDINGS,
   ITEM_CATEGORIES,
 } from '../data/sampleItems';
+import {
+  ImageDescriptionResponse,
+  generateItemDescriptionApi,
+} from '../lib/aiClient';
+import { formatReadableFirestoreError } from '../lib/firestoreErrors';
+import { uploadItemImage, validateItemImageFile } from '../lib/storage';
 import { CampusBuilding, ItemCategory, ReportType } from '../types/portal';
 
 interface FormErrors {
-  title?: string;
+  itemName?: string;
   locationDetail?: string;
-  dateEvent?: string;
+  date?: string;
   description?: string;
-  reporterName?: string;
-  reporterEmail?: string;
+  reporterDisplayName?: string;
   image?: string;
+  submit?: string;
 }
 
 export const ReportPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user, profile } = useAuth();
   const { addReport } = usePortal();
 
   const initialType: ReportType =
     searchParams.get('type') === 'found' ? 'found' : 'lost';
 
   const [reportType, setReportType] = useState<ReportType>(initialType);
-  const [title, setTitle] = useState('');
+  const [itemName, setItemName] = useState('');
   const [category, setCategory] = useState<ItemCategory>('Electronics');
-  const [building, setBuilding] = useState<CampusBuilding>('Main Library');
+  const [location, setLocation] = useState<CampusBuilding>('Main Library');
   const [locationDetail, setLocationDetail] = useState('');
-  const [dateEvent, setDateEvent] = useState(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [description, setDescription] = useState('');
   const [distinguishingFeatures, setDistinguishingFeatures] = useState('');
-  const [reporterName, setReporterName] = useState('');
-  const [reporterEmail, setReporterEmail] = useState('');
-  const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
+  const [reporterDisplayName, setReporterDisplayName] = useState(
+    profile?.displayName || user?.displayName || ''
+  );
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiAnalysis, setAiAnalysis] = useState<ImageDescriptionResponse | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
 
   useEffect(() => {
@@ -48,6 +62,20 @@ export const ReportPage: React.FC = () => {
       setReportType(paramType);
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!reporterDisplayName && (profile?.displayName || user?.displayName)) {
+      setReporterDisplayName(profile?.displayName || user?.displayName || '');
+    }
+  }, [profile?.displayName, user?.displayName, reporterDisplayName]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   const handleTypeSwitch = (nextType: ReportType) => {
     setReportType(nextType);
@@ -58,77 +86,123 @@ export const ReportPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setErrors((prev) => ({
-        ...prev,
-        image: 'Please select a valid image file (PNG, JPG, or WebP).',
-      }));
+    const validation = validateItemImageFile(file);
+    if (!validation.valid) {
+      setErrors((prev) => ({ ...prev, image: validation.error }));
+      e.target.value = '';
       return;
     }
 
-    if (file.size > 900 * 1024) {
-      setErrors((prev) => ({
-        ...prev,
-        image: 'Please choose an image smaller than 900 KB for local browser storage.',
-      }));
-      return;
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageUrl(reader.result);
-        setErrors((prev) => ({ ...prev, image: undefined }));
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setAiAnalysis(null);
+    setAiError(null);
+    setErrors((prev) => ({ ...prev, image: undefined }));
+  };
+
+  const removeSelectedPhoto = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setUploadProgress(null);
+    setAiAnalysis(null);
+    setAiError(null);
+  };
+
+  const handleGenerateAiDescription = async () => {
+    if (!selectedFile) return;
+    setAiGenerating(true);
+    setAiError(null);
+    try {
+      const result = await generateItemDescriptionApi(selectedFile);
+      setAiAnalysis(result);
+      setDescription(result.description);
+      if (ITEM_CATEGORIES.includes(result.suggestedCategory)) {
+        setCategory(result.suggestedCategory);
       }
-    };
-    reader.readAsDataURL(file);
+      if (!distinguishingFeatures.trim() && result.visibleCharacteristics) {
+        setDistinguishingFeatures(result.visibleCharacteristics);
+      }
+      setErrors((prev) => ({ ...prev, description: undefined }));
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to analyze this image right now.'
+      );
+    } finally {
+      setAiGenerating(false);
+    }
   };
 
   const validate = (): boolean => {
     const nextErrors: FormErrors = {};
-    if (title.trim().length < 3) {
-      nextErrors.title = 'Enter a short, clear item name (at least 3 characters).';
+    if (itemName.trim().length < 3) {
+      nextErrors.itemName = 'Enter a short, clear item name (at least 3 characters).';
     }
     if (locationDetail.trim().length < 3) {
       nextErrors.locationDetail = 'Specify the room, floor, or nearby landmark.';
     }
-    if (!dateEvent) {
-      nextErrors.dateEvent = 'Select the date the item was lost or found.';
+    if (!date) {
+      nextErrors.date = 'Select the date the item was lost or found.';
     }
     if (description.trim().length < 10) {
       nextErrors.description = 'Provide at least 10 characters describing the item.';
     }
-    if (reporterName.trim().length < 2) {
-      nextErrors.reporterName = 'Enter your full name.';
-    }
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailPattern.test(reporterEmail.trim())) {
-      nextErrors.reporterEmail = 'Enter a valid campus or personal email address.';
+    if (reporterDisplayName.trim().length < 2) {
+      nextErrors.reporterDisplayName = 'Enter a display name for this report.';
     }
 
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) return;
     if (!validate()) return;
 
-    const created = addReport({
-      type: reportType,
-      title,
-      category,
-      building,
-      locationDetail,
-      dateEvent,
-      description,
-      distinguishingFeatures,
-      reporterName,
-      reporterEmail,
-      imageUrl,
-    });
+    setIsSubmitting(true);
+    setErrors((prev) => ({ ...prev, submit: undefined, image: undefined }));
 
-    navigate(`/items/${created.id}?created=1`);
+    try {
+      let uploadedImageUrl = '';
+      if (selectedFile) {
+        setUploadProgress(0);
+        uploadedImageUrl = await uploadItemImage(
+          selectedFile,
+          user.uid,
+          (pct) => setUploadProgress(pct)
+        );
+      }
+
+      const created = await addReport({
+        type: reportType,
+        itemName,
+        category,
+        location,
+        locationDetail,
+        date,
+        description,
+        distinguishingFeatures,
+        reporterDisplayName,
+        imageUrl: uploadedImageUrl,
+      });
+
+      navigate(`/items/${created.id}?created=1`);
+    } catch (err) {
+      const readable = formatReadableFirestoreError(err);
+      setErrors((prev) => ({ ...prev, submit: readable }));
+      setUploadProgress(null);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -192,6 +266,16 @@ export const ReportPage: React.FC = () => {
         noValidate
         className="mt-8 rounded-xl border border-[#C4C6CF]/80 dark:border-[#2C384F] bg-[#FFFFFF] dark:bg-[#161D2A] p-6 sm:p-8 space-y-6"
       >
+        {errors.submit && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-lg border border-[#BA1A1A]/40 dark:border-[#FFB4AB]/40 bg-[#FFDAD6]/40 dark:bg-[#93000A]/30 p-3.5 text-xs text-[#93000A] dark:text-[#FFB4AB]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{errors.submit}</span>
+          </div>
+        )}
+
         {/* Item Basics */}
         <div className="space-y-5">
           <h2 className="font-display text-lg font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
@@ -208,14 +292,14 @@ export const ReportPage: React.FC = () => {
             <input
               id="item-title"
               type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              value={itemName}
+              onChange={(e) => setItemName(e.target.value)}
               placeholder="e.g., Silver MacBook Air Charger, Navy Backpack, Student ID"
               className="mt-1.5 w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3.5 py-2.5 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] placeholder-[#74777F] dark:placeholder-[#8E9099] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
             />
-            {errors.title && (
+            {errors.itemName && (
               <p className="mt-1.5 text-xs font-medium text-[#BA1A1A] dark:text-[#FFB4AB]">
-                {errors.title}
+                {errors.itemName}
               </p>
             )}
           </div>
@@ -253,13 +337,13 @@ export const ReportPage: React.FC = () => {
               <input
                 id="item-date"
                 type="date"
-                value={dateEvent}
-                onChange={(e) => setDateEvent(e.target.value)}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3.5 py-2.5 text-sm font-mono tabular-nums text-[#1B1B1E] dark:text-[#E3E2E6] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
               />
-              {errors.dateEvent && (
+              {errors.date && (
                 <p className="mt-1.5 text-xs font-medium text-[#BA1A1A] dark:text-[#FFB4AB]">
-                  {errors.dateEvent}
+                  {errors.date}
                 </p>
               )}
             </div>
@@ -275,8 +359,8 @@ export const ReportPage: React.FC = () => {
               </label>
               <select
                 id="item-building"
-                value={building}
-                onChange={(e) => setBuilding(e.target.value as CampusBuilding)}
+                value={location}
+                onChange={(e) => setLocation(e.target.value as CampusBuilding)}
                 className="mt-1.5 w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3.5 py-2.5 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
               >
                 {CAMPUS_BUILDINGS.map((b) => (
@@ -314,7 +398,7 @@ export const ReportPage: React.FC = () => {
           <p className="text-xs text-[#44474E] dark:text-[#C4C6CF]">
             Assigned Campus Recovery Desk:{' '}
             <span className="font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
-              {BUILDING_PICKUP_MAP[building]}
+              {BUILDING_PICKUP_MAP[location]}
             </span>
           </p>
 
@@ -357,30 +441,112 @@ export const ReportPage: React.FC = () => {
             />
           </div>
 
-          {/* Photo upload */}
+          {/* Photo upload to Firebase Storage */}
           <div>
             <span className="block text-sm font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
               Item Photo (Optional)
             </span>
             <p className="mt-0.5 text-xs text-[#44474E] dark:text-[#C4C6CF]">
-              Saved locally in your browser. If omitted, a category visual is displayed automatically.
+              Uploaded to Firebase Storage (JPG, PNG, WebP, or GIF · max 5 MB).
             </p>
 
-            {imageUrl ? (
-              <div className="mt-3 flex items-start gap-4">
-                <img
-                  src={imageUrl}
-                  alt="Uploaded preview"
-                  className="h-28 w-36 rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={() => setImageUrl(undefined)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] px-3 py-1.5 text-xs font-semibold text-[#BA1A1A] dark:text-[#FFB4AB] hover:bg-[#FFDAD6]/40 dark:hover:bg-[#93000A]/30 transition-colors"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Remove Photo</span>
-                </button>
+            {previewUrl ? (
+              <div className="mt-3 space-y-3">
+                <div className="flex items-start gap-4">
+                  <img
+                    src={previewUrl}
+                    alt="Selected item preview"
+                    className="h-28 w-36 rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] object-cover"
+                  />
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
+                      {selectedFile?.name}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isSubmitting || aiGenerating}
+                        onClick={() => void handleGenerateAiDescription()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#00183A] dark:bg-[#B0C7F7] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] dark:text-[#173057] hover:bg-[#132D54] dark:hover:bg-[#D3E4FF] transition-colors disabled:opacity-50"
+                      >
+                        {aiGenerating ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {aiGenerating
+                            ? 'Analyzing Photo...'
+                            : 'AI Generate Description'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSubmitting || aiGenerating}
+                        onClick={removeSelectedPhoto}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] px-3 py-1.5 text-xs font-semibold text-[#BA1A1A] dark:text-[#FFB4AB] hover:bg-[#FFDAD6]/40 dark:hover:bg-[#93000A]/30 transition-colors disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Remove Photo</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {aiError && (
+                  <p className="text-xs font-medium text-[#BA1A1A] dark:text-[#FFB4AB]">
+                    {aiError}
+                  </p>
+                )}
+
+                {aiAnalysis && (
+                  <div className="rounded-lg border border-[#1960A3]/35 dark:border-[#94ACDA]/35 bg-[#F5F7FB] dark:bg-[#0F141D] p-3.5 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1960A3] dark:text-[#A2C9FF]">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        AI Vision Suggestions Applied (review and edit fields above before submitting)
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#44474E] dark:text-[#C4C6CF]">
+                      Category:{' '}
+                      <span className="font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
+                        {aiAnalysis.suggestedCategory}
+                      </span>{' '}
+                      · Color:{' '}
+                      <span className="font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
+                        {aiAnalysis.detectedColor}
+                      </span>{' '}
+                      · Brand:{' '}
+                      <span className="font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
+                        {aiAnalysis.detectedBrand}
+                      </span>
+                    </p>
+                    {aiAnalysis.visibleCharacteristics && (
+                      <p className="text-xs text-[#44474E] dark:text-[#C4C6CF]">
+                        Visible traits:{' '}
+                        <span className="text-[#1B1B1E] dark:text-[#E3E2E6]">
+                          {aiAnalysis.visibleCharacteristics}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {uploadProgress !== null && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs font-mono tabular-nums text-[#44474E] dark:text-[#C4C6CF]">
+                      <span>Uploading image to Firebase Storage...</span>
+                      <span>{uploadProgress}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#E8EEF7] dark:bg-[#232D40]">
+                      <div
+                        className="h-full bg-[#1960A3] dark:bg-[#B0C7F7] transition-all duration-150"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <label
@@ -388,11 +554,11 @@ export const ReportPage: React.FC = () => {
                 className="mt-2.5 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-[#74777F] dark:border-[#44474E] bg-[#F5F7FB] dark:bg-[#0F141D] px-4 py-2.5 text-xs font-semibold text-[#1960A3] dark:text-[#B0C7F7] hover:border-[#1960A3] dark:hover:border-[#B0C7F7] transition-colors"
               >
                 <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                <span>Upload Image (Max 900 KB)</span>
+                <span>Upload Image (Max 5 MB)</span>
                 <input
                   id="item-photo-upload"
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   onChange={handleFileChange}
                   className="sr-only"
                 />
@@ -406,56 +572,35 @@ export const ReportPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Contact Details */}
-        <div className="pt-6 border-t border-[#C4C6CF]/60 dark:border-[#2C384F] space-y-5">
+        {/* Public Display Name (private email remains protected in user profile) */}
+        <div className="pt-6 border-t border-[#C4C6CF]/60 dark:border-[#2C384F] space-y-4">
           <h2 className="font-display text-lg font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
-            02. Contact Information
+            02. Reporter Attribution
           </h2>
+          <p className="text-xs text-[#44474E] dark:text-[#C4C6CF]">
+            Signed in as <span className="font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">{user?.email}</span>. Your email address stays private and is never exposed on public listings.
+          </p>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="reporter-name"
-                className="block text-sm font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]"
-              >
-                Your Name <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
-              </label>
-              <input
-                id="reporter-name"
-                type="text"
-                value={reporterName}
-                onChange={(e) => setReporterName(e.target.value)}
-                placeholder="Alex Rivera"
-                className="mt-1.5 w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3.5 py-2.5 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] placeholder-[#74777F] dark:placeholder-[#8E9099] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
-              />
-              {errors.reporterName && (
-                <p className="mt-1.5 text-xs font-medium text-[#BA1A1A] dark:text-[#FFB4AB]">
-                  {errors.reporterName}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label
-                htmlFor="reporter-email"
-                className="block text-sm font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]"
-              >
-                Campus Email <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
-              </label>
-              <input
-                id="reporter-email"
-                type="email"
-                value={reporterEmail}
-                onChange={(e) => setReporterEmail(e.target.value)}
-                placeholder="a.rivera@campus.edu"
-                className="mt-1.5 w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3.5 py-2.5 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] placeholder-[#74777F] dark:placeholder-[#8E9099] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
-              />
-              {errors.reporterEmail && (
-                <p className="mt-1.5 text-xs font-medium text-[#BA1A1A] dark:text-[#FFB4AB]">
-                  {errors.reporterEmail}
-                </p>
-              )}
-            </div>
+          <div>
+            <label
+              htmlFor="reporter-name"
+              className="block text-sm font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]"
+            >
+              Public Display Name <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+            </label>
+            <input
+              id="reporter-name"
+              type="text"
+              value={reporterDisplayName}
+              onChange={(e) => setReporterDisplayName(e.target.value)}
+              placeholder="Alex Rivera"
+              className="mt-1.5 w-full rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3.5 py-2.5 text-sm text-[#1B1B1E] dark:text-[#E3E2E6] placeholder-[#74777F] dark:placeholder-[#8E9099] focus:border-[#1960A3] dark:focus:border-[#B0C7F7] focus:outline-none"
+            />
+            {errors.reporterDisplayName && (
+              <p className="mt-1.5 text-xs font-medium text-[#BA1A1A] dark:text-[#FFB4AB]">
+                {errors.reporterDisplayName}
+              </p>
+            )}
           </div>
         </div>
 
@@ -469,9 +614,13 @@ export const ReportPage: React.FC = () => {
           </Link>
           <button
             type="submit"
-            className="rounded-lg bg-[#00183A] dark:bg-[#B0C7F7] px-5 py-2.5 text-sm font-semibold text-[#FFFFFF] dark:text-[#173057] hover:bg-[#132D54] dark:hover:bg-[#D3E4FF] transition-colors whitespace-nowrap shrink-0"
+            disabled={isSubmitting}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#00183A] dark:bg-[#B0C7F7] px-5 py-2.5 text-sm font-semibold text-[#FFFFFF] dark:text-[#173057] hover:bg-[#132D54] dark:hover:bg-[#D3E4FF] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
-            {reportType === 'lost' ? 'Submit Lost Report' : 'Submit Found Report'}
+            {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>
+              {reportType === 'lost' ? 'Submit Lost Report' : 'Submit Found Report'}
+            </span>
           </button>
         </div>
       </form>
