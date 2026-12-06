@@ -8,7 +8,7 @@ import { usePortal } from '../context/PortalContext';
 import { formatReadableFirestoreError } from '../lib/firestoreErrors';
 
 export const ActivityPage: React.FC = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, emailVerified, isAdmin, hasMfaEnrolled, logout } = useAuth();
   const {
     items,
     itemsLoading,
@@ -112,9 +112,15 @@ export const ActivityPage: React.FC = () => {
           </div>
         </div>
 
-        <p className="text-xs font-mono text-[#44474E] dark:text-[#8E9099] truncate">
-          Account UID: {user?.uid}
-        </p>
+        <div className="space-y-1 text-left sm:text-right">
+          <p className="text-xs font-mono text-[#44474E] dark:text-[#8E9099] truncate">
+            Account UID: {user?.uid}
+          </p>
+          <p className="text-xs text-[#44474E] dark:text-[#C4C6CF]">
+            Email: <span className="font-semibold text-[#157347] dark:text-[#6DD58C]">{emailVerified ? 'Verified' : 'Unverified'}</span>
+            {' · '}MFA: <span className="font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">{hasMfaEnrolled ? 'Enabled' : isAdmin ? 'Recommended' : 'Not enrolled'}</span>
+          </p>
+        </div>
       </section>
 
       {actionError && (

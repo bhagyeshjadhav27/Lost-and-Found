@@ -1,5 +1,17 @@
 import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
-import { Auth, getAuth } from 'firebase/auth';
+import {
+  AppCheck,
+  ReCaptchaEnterpriseProvider,
+  ReCaptchaV3Provider,
+  getToken as getAppCheckToken,
+  initializeAppCheck,
+} from 'firebase/app-check';
+import {
+  Auth,
+  browserLocalPersistence,
+  getAuth,
+  setPersistence,
+} from 'firebase/auth';
 import {
   Firestore,
   collection,
@@ -56,6 +68,14 @@ const firebaseEnv = {
     import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID as string | undefined,
     appletFirebaseConfig.firestoreDatabaseId
   ),
+  recaptchaEnterpriseSiteKey: pickValue(
+    import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY as string | undefined,
+    appletFirebaseConfig.recaptchaSiteKey
+  ),
+  recaptchaV3SiteKey: pickValue(
+    import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined,
+    undefined
+  ),
 };
 
 const REQUIRED_ENV_ENTRIES: Array<[string, string | undefined]> = [
@@ -79,6 +99,7 @@ let firebaseApp: FirebaseApp | null = null;
 let firebaseAuth: Auth | null = null;
 let firestoreDb: Firestore | null = null;
 let firebaseStorage: FirebaseStorage | null = null;
+let firebaseAppCheck: AppCheck | null = null;
 
 if (isFirebaseConfigured) {
   const config = {
@@ -92,17 +113,63 @@ if (isFirebaseConfigured) {
 
   firebaseApp = getApps().length > 0 ? getApp() : initializeApp(config);
   firebaseAuth = getAuth(firebaseApp);
+  void setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {
+    // Fallback to default persistence if restricted by browser storage settings
+  });
+
   firestoreDb = firebaseEnv.firestoreDatabaseId
     ? getFirestore(firebaseApp, firebaseEnv.firestoreDatabaseId)
     : getFirestore(firebaseApp);
+
   const cleanBucket = firebaseEnv.storageBucket!.replace(/^gs:\/\//, '');
   firebaseStorage = getStorage(firebaseApp, `gs://${cleanBucket}`);
+
+  // Initialize Firebase App Check when a reCAPTCHA Enterprise or v3 site key is configured
+  if (typeof window !== 'undefined') {
+    const debugToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN as
+      | string
+      | undefined;
+    if (import.meta.env.DEV && isValidEnvValue(debugToken)) {
+      (window as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string | boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN =
+        debugToken === 'true' ? true : debugToken;
+    }
+
+    try {
+      if (firebaseEnv.recaptchaEnterpriseSiteKey) {
+        firebaseAppCheck = initializeAppCheck(firebaseApp, {
+          provider: new ReCaptchaEnterpriseProvider(firebaseEnv.recaptchaEnterpriseSiteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      } else if (firebaseEnv.recaptchaV3SiteKey) {
+        firebaseAppCheck = initializeAppCheck(firebaseApp, {
+          provider: new ReCaptchaV3Provider(firebaseEnv.recaptchaV3SiteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      }
+    } catch {
+      // App Check already initialized or unavailable in non-browser environment
+    }
+  }
 }
 
 export const app = firebaseApp;
 export const auth = firebaseAuth;
 export const db = firestoreDb;
 export const storage = firebaseStorage;
+export const appCheck = firebaseAppCheck;
+export const appCheckConfigured = Boolean(
+  firebaseEnv.recaptchaEnterpriseSiteKey || firebaseEnv.recaptchaV3SiteKey
+);
+
+export async function getOptionalAppCheckToken(): Promise<string | null> {
+  if (!firebaseAppCheck) return null;
+  try {
+    const result = await getAppCheckToken(firebaseAppCheck, false);
+    return result.token || null;
+  } catch {
+    return null;
+  }
+}
 
 export type ConnectionState = 'unconfigured' | 'checking' | 'connected' | 'offline' | 'error';
 

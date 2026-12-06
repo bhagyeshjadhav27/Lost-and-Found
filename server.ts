@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type AuthenticatedRequest, requireFirebaseAuth } from './server/authVerify.ts';
+import {
+  type AuthenticatedRequest,
+  requireFirebaseAuth,
+  requireVerifiedEmail,
+} from './server/authVerify.ts';
 import {
   askCampusAssistant,
   checkGeminiHealth,
@@ -62,24 +66,42 @@ function hasMatchingImageMagicBytes(buf: Buffer, mimeType: string): boolean {
   }
 }
 
-// Simple sliding-window per-IP rate limiter for AI endpoints
+// Sliding-window rate limiter keyed by IP and/or authenticated Firebase UID
 const rateBucket = new Map<string, number[]>();
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 30;
 
-function checkRateLimit(req: express.Request, res: express.Response, next: express.NextFunction): void {
+function checkRateLimit(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  next: express.NextFunction
+): void {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const key = req.firebaseUid ? `uid:${req.firebaseUid}` : `ip:${ip}`;
   const now = Date.now();
-  const timestamps = (rateBucket.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  const timestamps = (rateBucket.get(key) || []).filter((t) => now - t < RATE_WINDOW_MS);
   if (timestamps.length >= RATE_MAX_REQUESTS) {
+    res.setHeader('Retry-After', '60');
     res.status(429).json({
-      error: 'Too many AI requests. Please wait a minute before trying again.',
+      error: 'Too many requests. Please wait a minute before trying again.',
     });
     return;
   }
   timestamps.push(now);
-  rateBucket.set(ip, timestamps);
+  rateBucket.set(key, timestamps);
   next();
+}
+
+function sanitizePublicError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message || '';
+  if (msg.includes('GEMINI_API_KEY is not configured')) {
+    return 'AI service is not configured on the server.';
+  }
+  if (msg.includes('AIza') || msg.includes('sk-') || msg.includes('ENOENT')) {
+    return fallback;
+  }
+  return fallback;
 }
 
 function sanitizeItemInput(raw: unknown): SanitizedItemForAI | null {
@@ -108,20 +130,44 @@ function sanitizeItemInput(raw: unknown): SanitizedItemForAI | null {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '10mb' }));
 
-  // Health & Gemini connectivity check
+  // Defensive security headers across all routes (iframe-safe for preview)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    next();
+  });
+
+  // Health & Gemini connectivity check (never exposes internal secrets/errors)
   app.get('/api/ai/health', async (req, res) => {
     const probe = req.query.probe === '1';
     const status = await checkGeminiHealth(probe);
-    res.status(status.connected || !probe ? 200 : 503).json(status);
+    res.status(status.connected || !probe ? 200 : 503).json({
+      geminiConfigured: status.geminiConfigured,
+      connected: status.connected,
+      model: status.model,
+    });
   });
 
-  // AI Image Description Generator (authenticated)
+  // Server-verified role inspection endpoint (derives admin strictly from verified JWT)
+  app.get('/api/auth/role', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      uid: req.firebaseUid,
+      emailVerified: Boolean(req.firebaseEmailVerified),
+      isAdmin: Boolean(req.firebaseIsAdmin),
+    });
+  });
+
+  // AI Image Description Generator (authenticated + verified email)
   app.post(
     '/api/ai/describe-image',
-    checkRateLimit,
     requireFirebaseAuth,
+    requireVerifiedEmail,
+    checkRateLimit,
     async (req, res) => {
       try {
         const { mimeType, base64Data } = req.body as {
@@ -141,32 +187,46 @@ async function startServer() {
           return;
         }
 
-        const byteSize = Buffer.byteLength(base64Data, 'base64');
-        if (byteSize > MAX_IMAGE_BYTES) {
+        const cleanedBase64 = base64Data.replace(/\s+/g, '');
+        if (!/^[A-Za-z0-9+/=]+$/.test(cleanedBase64)) {
+          res.status(400).json({ error: 'Malformed base64 image payload.' });
+          return;
+        }
+
+        const buffer = Buffer.from(cleanedBase64, 'base64');
+        if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
           res.status(400).json({
-            error: 'Image exceeds the 5 MB upload limit.',
+            error: 'Image must be non-empty and under 5 MB.',
+          });
+          return;
+        }
+
+        if (!hasMatchingImageMagicBytes(buffer, mimeType)) {
+          res.status(400).json({
+            error: 'Image file contents do not match the declared image format.',
           });
           return;
         }
 
         const result = await generateItemDescriptionFromImage({
           mimeType,
-          base64Data,
+          base64Data: cleanedBase64,
         });
         res.json(result);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to analyze item image.';
-        res.status(500).json({ error: message });
+        res.status(500).json({
+          error: sanitizePublicError(err, 'Failed to analyze item image. Please try again.'),
+        });
       }
     }
   );
 
-  // AI Smart Item Matching (authenticated)
+  // AI Smart Item Matching (authenticated + verified email)
   app.post(
     '/api/ai/match-items',
-    checkRateLimit,
     requireFirebaseAuth,
+    requireVerifiedEmail,
+    checkRateLimit,
     async (req, res) => {
       try {
         const body = req.body as {
@@ -189,14 +249,14 @@ async function startServer() {
         const matches = await findSemanticMatches({ targetItem, candidates });
         res.json({ matches });
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to run smart item matching.';
-        res.status(500).json({ error: message });
+        res.status(500).json({
+          error: sanitizePublicError(err, 'Failed to run smart item matching.'),
+        });
       }
     }
   );
 
-  // Campus Assistant Chatbot (uses sanitized public catalog only)
+  // Campus Assistant Chatbot (uses sanitized public catalog only; strict rate limit)
   app.post('/api/ai/chat', checkRateLimit, async (req, res) => {
     try {
       const body = req.body as {
@@ -243,17 +303,18 @@ async function startServer() {
 
       res.json({ reply });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Campus Assistant failed to respond.';
-      res.status(500).json({ error: message });
+      res.status(500).json({
+        error: sanitizePublicError(err, 'Campus Assistant is temporarily unavailable.'),
+      });
     }
   });
 
-  // Authenticated item image upload fallback (used when Firebase Storage bucket returns 404)
+  // Authenticated & verified item image upload fallback (used when Firebase Storage bucket returns 404)
   app.post(
     '/api/uploads/item-image',
-    checkRateLimit,
     requireFirebaseAuth,
+    requireVerifiedEmail,
+    checkRateLimit,
     async (req: AuthenticatedRequest, res) => {
       try {
         const uid = req.firebaseUid;
@@ -320,10 +381,42 @@ async function startServer() {
         await fs.promises.writeFile(targetPath, buffer);
         res.status(200).json({ url: `/api/uploads/${uid}/${fileName}` });
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to store uploaded item image.';
-        res.status(500).json({ error: message });
+        res.status(500).json({
+          error: sanitizePublicError(err, 'Failed to store uploaded item image.'),
+        });
       }
+    }
+  );
+
+  // Authenticated & ownership-checked image deletion endpoint
+  app.delete(
+    '/api/uploads/:userId/:fileName',
+    requireFirebaseAuth,
+    requireVerifiedEmail,
+    checkRateLimit,
+    async (req: AuthenticatedRequest, res) => {
+      const { userId, fileName } = req.params;
+      if (!SAFE_UID_RE.test(userId) || !SAFE_UPLOAD_FILE_RE.test(fileName)) {
+        res.status(404).json({ error: 'Image not found.' });
+        return;
+      }
+
+      if (req.firebaseUid !== userId && !req.firebaseIsAdmin) {
+        res.status(403).json({ error: 'You are not authorized to delete this image.' });
+        return;
+      }
+
+      const targetPath = path.resolve(UPLOADS_ROOT, userId, fileName);
+      if (!targetPath.startsWith(UPLOADS_ROOT + path.sep)) {
+        res.status(404).json({ error: 'Image not found.' });
+        return;
+      }
+
+      if (fs.existsSync(targetPath) && fs.statSync(targetPath).isFile()) {
+        await fs.promises.unlink(targetPath);
+      }
+
+      res.status(200).json({ deleted: true });
     }
   );
 
@@ -349,6 +442,11 @@ async function startServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.sendFile(targetPath);
+  });
+
+  // Never allow unknown /api/* routes (including malformed upload traversal paths) to fall through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {

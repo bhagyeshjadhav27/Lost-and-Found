@@ -1,5 +1,5 @@
 import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
-import { auth, storage } from './firebase';
+import { auth, getOptionalAppCheckToken, storage } from './firebase';
 
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const ALLOWED_IMAGE_TYPES = [
@@ -8,6 +8,13 @@ export const ALLOWED_IMAGE_TYPES = [
   'image/webp',
   'image/gif',
 ];
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
 
 export interface ImageValidationResult {
   valid: boolean;
@@ -70,26 +77,22 @@ async function formatStorageUploadError(
   switch (code) {
     case 'storage/unauthenticated':
       return new Error(
-        `[${code}] Authentication required before uploading an image. ${rawMessage}`
+        `[${code}] Authentication required before uploading an image.`
       );
     case 'storage/unauthorized':
       return new Error(
-        `[${code}] Permission denied uploading to${bucketLabel}. Verify you are signed in and storage.rules is published. ${rawMessage}`
+        `[${code}] Permission denied uploading to${bucketLabel}. Verify your email is verified and storage.rules is published.`
       );
     case 'storage/canceled':
-      return new Error(`[${code}] Image upload was canceled. ${rawMessage}`);
+      return new Error(`[${code}] Image upload was canceled.`);
     case 'storage/quota-exceeded':
-      return new Error(
-        `[${code}] Firebase Storage quota exceeded${bucketLabel}. ${rawMessage}`
-      );
+      return new Error(`[${code}] Firebase Storage quota exceeded${bucketLabel}.`);
     case 'storage/retry-limit-exceeded':
       return new Error(
-        `[${code}] Upload timed out after retries. Check your connection and try again. ${rawMessage}`
+        `[${code}] Upload timed out after retries. Check your connection and try again.`
       );
     case 'storage/invalid-checksum':
-      return new Error(
-        `[${code}] File checksum mismatch during upload. Please try again. ${rawMessage}`
-      );
+      return new Error(`[${code}] File checksum mismatch during upload. Please try again.`);
     case 'storage/bucket-not-found':
       return new Error(
         `[${code}] Storage bucket${bucketLabel} was not found. Create the bucket in Firebase Console -> Storage -> Get started and publish storage.rules.`
@@ -97,30 +100,26 @@ async function formatStorageUploadError(
     case 'storage/unknown': {
       if (serverResponse.includes('404') || serverResponse.includes('Not Found')) {
         return new Error(
-          `[${code} · HTTP 404] Storage bucket${bucketLabel} does not exist yet. Complete Firebase Console -> Storage -> Get started and publish storage.rules.`
+          `[${code} · HTTP 404] Storage bucket${bucketLabel} does not exist yet.`
         );
       }
       if (bucketName) {
         const httpStatus = await probeStorageBucketStatus(bucketName);
         if (httpStatus === 404) {
           return new Error(
-            `[${code} · HTTP 404] Storage bucket "${bucketName}" has not been created yet in Firebase Console. Open Storage -> Get started, complete bucket setup, and publish storage.rules.`
+            `[${code} · HTTP 404] Storage bucket "${bucketName}" has not been created yet in Firebase Console.`
           );
         }
         if (httpStatus === 403) {
           return new Error(
-            `[${code} · HTTP 403] Storage bucket "${bucketName}" blocked the request (CORS or security rules). Publish storage.rules in Firebase Console -> Storage -> Rules.`
+            `[${code} · HTTP 403] Storage bucket "${bucketName}" blocked the request. Publish storage.rules in Firebase Console.`
           );
         }
       }
-      return new Error(
-        `[${code}] ${rawMessage || 'Unknown Firebase Storage error'}${serverResponse ? ` — ${serverResponse}` : ''}`
-      );
+      return new Error(`[${code}] ${rawMessage || 'Unknown Firebase Storage error'}`);
     }
     default:
-      return new Error(
-        `[${code}] ${rawMessage || 'Firebase Storage upload failed.'}${serverResponse ? ` — ${serverResponse}` : ''}`
-      );
+      return new Error(`[${code}] ${rawMessage || 'Firebase Storage upload failed.'}`);
   }
 }
 
@@ -148,11 +147,15 @@ async function uploadViaAuthenticatedServer(
   if (!currentUser) {
     throw new Error('[storage/unauthenticated] You must be signed in to upload item images.');
   }
+  if (!currentUser.emailVerified) {
+    throw new Error('[storage/unverified-email] Please verify your email address before uploading item photos.');
+  }
 
   onProgress?.(5);
-  const [idToken, base64Data] = await Promise.all([
+  const [idToken, base64Data, appCheckToken] = await Promise.all([
     currentUser.getIdToken(),
     readFileAsBase64(file),
+    getOptionalAppCheckToken(),
   ]);
   onProgress?.(15);
 
@@ -166,6 +169,9 @@ async function uploadViaAuthenticatedServer(
     xhr.open('POST', '/api/uploads/item-image');
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+    if (appCheckToken) {
+      xhr.setRequestHeader('X-Firebase-AppCheck', appCheckToken);
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0 && onProgress) {
@@ -212,6 +218,12 @@ export async function uploadItemImage(
     throw new Error('[storage/unauthenticated] You must be signed in to upload item images.');
   }
 
+  if (!auth.currentUser.emailVerified) {
+    throw new Error(
+      '[storage/unverified-email] Please verify your email address before uploading item photos.'
+    );
+  }
+
   const validation = validateItemImageFile(file);
   if (!validation.valid) {
     throw new Error(validation.error);
@@ -222,21 +234,25 @@ export async function uploadItemImage(
     return uploadViaAuthenticatedServer(file, onProgress);
   }
 
-  // Probe whether the configured Firebase Storage bucket exists before attempting SDK upload.
-  // When a Firebase project has Firestore + Auth provisioned without a Storage bucket (HTTP 404),
-  // automatically route to the authenticated portal upload endpoint so image reports succeed.
   const bucketStatus = await probeStorageBucketStatus(bucketName);
   if (bucketStatus === 404) {
     return uploadViaAuthenticatedServer(file, onProgress);
   }
 
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storagePath = `items/${userId}/${Date.now()}_${safeName}`;
+  const ext = MIME_TO_EXT[file.type] || 'jpg';
+  const baseSafeName = file.name
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 80);
+  const storagePath = `items/${userId}/${Date.now()}_${baseSafeName || 'photo'}.${ext}`;
   const storageRef = ref(storage, storagePath);
 
   return new Promise((resolve, reject) => {
     const task = uploadBytesResumable(storageRef, file, {
       contentType: file.type,
+      customMetadata: {
+        uploadedBy: userId,
+      },
     });
 
     task.on(
@@ -268,4 +284,19 @@ export async function uploadItemImage(
       }
     );
   });
+}
+
+export async function deleteUploadedImage(imageUrl: string): Promise<void> {
+  if (!imageUrl.startsWith('/api/uploads/') || !auth?.currentUser) return;
+  try {
+    const token = await auth.currentUser.getIdToken();
+    await fetch(imageUrl, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    // Best-effort cleanup
+  }
 }

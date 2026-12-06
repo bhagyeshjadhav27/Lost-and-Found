@@ -106,6 +106,22 @@ export interface MatchNotification {
   createdAt: string;
 }
 
+export type AdminModerationAction =
+  | 'mark_returned'
+  | 'reopen_item'
+  | 'delete_item'
+  | 'dismiss_claim';
+
+export interface AdminAuditLog {
+  id: string;
+  adminUid: string;
+  adminEmail: string;
+  action: AdminModerationAction;
+  targetItemId: string;
+  reason: string;
+  createdAt: string;
+}
+
 export interface CampusDeskInfo {
   building: string;
   deskName: string;

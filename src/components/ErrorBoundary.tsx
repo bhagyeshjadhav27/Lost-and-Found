@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatReadableFirestoreError } from '../lib/firestoreErrors';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -15,14 +16,18 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const safeMsg = formatReadableFirestoreError(error);
     return {
       hasError: true,
-      message: error.message || 'An unexpected application error occurred.',
+      message:
+        safeMsg && safeMsg.length < 240
+          ? safeMsg
+          : 'An unexpected application error occurred. Please reload the portal.',
     };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('Application ErrorBoundary caught:', error, info);
+    console.error('Application ErrorBoundary caught:', error.message, info.componentStack);
   }
 
   render() {

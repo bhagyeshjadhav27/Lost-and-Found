@@ -40,7 +40,7 @@ export const ItemDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, profile } = useAuth();
+  const { user, profile, emailVerified, resendVerificationEmail, refreshSession } = useAuth();
   const {
     items,
     itemsLoading,
@@ -70,6 +70,7 @@ export const ItemDetailPage: React.FC = () => {
   const [hasCheckedMatches, setHasCheckedMatches] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
 
   // Claim form state
   const [showClaimForm, setShowClaimForm] = useState(false);
@@ -395,6 +396,46 @@ export const ItemDetailPage: React.FC = () => {
         </div>
       )}
 
+      {user && !emailVerified && (
+        <div
+          role="status"
+          className="mt-5 flex flex-col gap-3 rounded-xl border border-[#9A5B00]/40 dark:border-[#FBBF24]/40 bg-[#FFE8C2]/40 dark:bg-[#5C3600]/25 px-4 py-3 text-xs text-[#9A5B00] dark:text-[#FBBF24] sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div>
+            <p className="font-semibold">
+              Verify your campus email ({user.email}) to claim items, edit listings, post sightings, or run AI match scans.
+            </p>
+            {verifyNotice && <p className="mt-1 opacity-90">{verifyNotice}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void refreshSession().then((ok) => {
+                  setVerifyNotice(
+                    ok ? 'Email verified.' : 'Not verified yet — click the link in your inbox first.'
+                  );
+                });
+              }}
+              className="rounded-md bg-[#00183A] dark:bg-[#B0C7F7] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] dark:text-[#173057]"
+            >
+              I&apos;ve Verified
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void resendVerificationEmail()
+                  .then(() => setVerifyNotice('Verification link sent to your email.'))
+                  .catch((err) => setVerifyNotice(formatReadableFirestoreError(err)));
+              }}
+              className="rounded-md border border-[#9A5B00]/50 dark:border-[#FBBF24]/50 px-3 py-1.5 text-xs font-semibold"
+            >
+              Resend Link
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left: Item Media & Structured Spec Table */}
         <div className="lg:col-span-5 space-y-6">
@@ -698,7 +739,7 @@ export const ItemDetailPage: React.FC = () => {
                 </Link>
               )}
 
-              {user && !isOwner && item.type === 'found' && item.status === 'open' && !showClaimForm && (
+              {user && emailVerified && !isOwner && item.type === 'found' && item.status === 'open' && !showClaimForm && (
                 <button
                   type="button"
                   onClick={() => setShowClaimForm(true)}
@@ -708,7 +749,7 @@ export const ItemDetailPage: React.FC = () => {
                 </button>
               )}
 
-              {isOwner && !isEditing && (
+              {isOwner && emailVerified && !isEditing && (
                 <button
                   type="button"
                   onClick={() => setIsEditing(true)}
@@ -719,7 +760,7 @@ export const ItemDetailPage: React.FC = () => {
                 </button>
               )}
 
-              {isOwner && item.status !== 'returned' && !confirmReturn && (
+              {isOwner && emailVerified && item.status !== 'returned' && !confirmReturn && (
                 <button
                   type="button"
                   onClick={() => setConfirmReturn(true)}
@@ -729,7 +770,7 @@ export const ItemDetailPage: React.FC = () => {
                 </button>
               )}
 
-              {isOwner && confirmReturn && (
+              {isOwner && emailVerified && confirmReturn && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#157347]/40 dark:border-[#6DD58C]/40 bg-[#D1F2E0]/30 dark:bg-[#0A4227]/30 px-3 py-2">
                   <span className="text-xs font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
                     Confirm item returned?
@@ -752,7 +793,7 @@ export const ItemDetailPage: React.FC = () => {
                 </div>
               )}
 
-              {isOwner && item.status === 'returned' && (
+              {isOwner && emailVerified && item.status === 'returned' && (
                 <button
                   type="button"
                   disabled={actionBusy}
@@ -764,7 +805,7 @@ export const ItemDetailPage: React.FC = () => {
                 </button>
               )}
 
-              {isOwner && !confirmDelete && (
+              {isOwner && emailVerified && !confirmDelete && (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
@@ -775,7 +816,7 @@ export const ItemDetailPage: React.FC = () => {
                 </button>
               )}
 
-              {isOwner && confirmDelete && (
+              {isOwner && emailVerified && confirmDelete && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#BA1A1A]/40 dark:border-[#FFB4AB]/40 bg-[#FFDAD6]/30 dark:bg-[#93000A]/25 px-3 py-2">
                   <span className="text-xs font-medium text-[#1B1B1E] dark:text-[#E3E2E6]">
                     Delete permanently?
@@ -890,7 +931,7 @@ export const ItemDetailPage: React.FC = () => {
                 </p>
               </div>
 
-              {user && item.status !== 'returned' && (
+              {user && emailVerified && item.status !== 'returned' && (
                 <button
                   type="button"
                   disabled={matchingBusy}
@@ -977,7 +1018,7 @@ export const ItemDetailPage: React.FC = () => {
               </ol>
             )}
 
-            {user && item.status !== 'returned' && (
+            {user && emailVerified && item.status !== 'returned' && (
               <form onSubmit={handleSightingSubmit} className="space-y-3">
                 <p className="text-xs font-semibold text-[#1B1B1E] dark:text-[#E3E2E6]">
                   {item.type === 'lost'

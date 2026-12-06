@@ -1,4 +1,4 @@
-import { auth } from './firebase';
+import { auth, getOptionalAppCheckToken } from './firebase';
 import { CampusItem, ItemCategory } from '../types/portal';
 
 export interface ImageDescriptionResponse {
@@ -28,6 +28,10 @@ async function getBearerHeaders(): Promise<Record<string, string>> {
   if (currentUser) {
     const token = await currentUser.getIdToken();
     headers.Authorization = `Bearer ${token}`;
+  }
+  const appCheckToken = await getOptionalAppCheckToken();
+  if (appCheckToken) {
+    headers['X-Firebase-AppCheck'] = appCheckToken;
   }
   return headers;
 }

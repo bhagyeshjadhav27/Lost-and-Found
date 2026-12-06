@@ -5,6 +5,7 @@ import type { NextFunction, Request, Response } from 'express';
 
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const DEFAULT_ADMIN_EMAIL = 'nitinjadhav2553@gmail.com';
 
 let cachedCerts: Record<string, string> = {};
 let cacheExpiresAt = 0;
@@ -35,8 +36,23 @@ async function getGooglePublicCerts(): Promise<Record<string, string>> {
   return cachedCerts;
 }
 
+export function getAllowedAdminEmails(): Set<string> {
+  const emails = new Set<string>([DEFAULT_ADMIN_EMAIL.toLowerCase()]);
+  const raw = process.env.ADMIN_EMAILS?.trim();
+  if (raw) {
+    for (const entry of raw.split(',')) {
+      const cleaned = entry.trim().toLowerCase();
+      if (cleaned) emails.add(cleaned);
+    }
+  }
+  return emails;
+}
+
 export interface VerifiedFirebaseUser {
   uid: string;
+  email?: string;
+  emailVerified: boolean;
+  isAdmin: boolean;
 }
 
 export async function verifyFirebaseIdToken(
@@ -49,17 +65,24 @@ export async function verifyFirebaseIdToken(
   }
 
   const [headerB64, payloadB64, signatureB64] = parts;
-  const header = JSON.parse(decodeBase64Url(headerB64).toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
-  const payload = JSON.parse(decodeBase64Url(payloadB64).toString('utf8')) as {
+  let header: { alg?: string; kid?: string };
+  let payload: {
     aud?: string;
     iss?: string;
     sub?: string;
     exp?: number;
     iat?: number;
+    email?: string;
+    email_verified?: boolean;
+    admin?: boolean;
+    role?: string;
   };
+  try {
+    header = JSON.parse(decodeBase64Url(headerB64).toString('utf8'));
+    payload = JSON.parse(decodeBase64Url(payloadB64).toString('utf8'));
+  } catch {
+    throw new Error('Malformed Firebase ID token.');
+  }
 
   if (header.alg !== 'RS256' || !header.kid) {
     throw new Error('Invalid token signature algorithm.');
@@ -94,11 +117,26 @@ export async function verifyFirebaseIdToken(
     throw new Error('Firebase token missing subject.');
   }
 
-  return { uid: payload.sub };
+  const email = typeof payload.email === 'string' ? payload.email.trim() : undefined;
+  const emailVerified = payload.email_verified === true;
+  const hasAdminClaim = payload.admin === true || payload.role === 'admin';
+  const isBootstrapAdmin = Boolean(
+    email && getAllowedAdminEmails().has(email.toLowerCase())
+  );
+
+  return {
+    uid: payload.sub,
+    email,
+    emailVerified,
+    isAdmin: emailVerified && (hasAdminClaim || isBootstrapAdmin),
+  };
 }
 
 export interface AuthenticatedRequest extends Request {
   firebaseUid?: string;
+  firebaseEmail?: string;
+  firebaseEmailVerified?: boolean;
+  firebaseIsAdmin?: boolean;
 }
 
 function resolveFirebaseProjectId(): string | undefined {
@@ -143,7 +181,7 @@ export async function requireFirebaseAuth(
 
   if (!projectId) {
     res.status(503).json({
-      error: 'Firebase project ID is not configured on the server environment.',
+      error: 'Authentication verification service is unavailable.',
     });
     return;
   }
@@ -151,10 +189,41 @@ export async function requireFirebaseAuth(
   try {
     const verified = await verifyFirebaseIdToken(token, projectId);
     req.firebaseUid = verified.uid;
+    req.firebaseEmail = verified.email;
+    req.firebaseEmailVerified = verified.emailVerified;
+    req.firebaseIsAdmin = verified.isAdmin;
     next();
   } catch (err) {
     res.status(401).json({
       error: err instanceof Error ? err.message : 'Invalid or expired authentication token.',
     });
   }
+}
+
+export function requireVerifiedEmail(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.firebaseEmailVerified) {
+    res.status(403).json({
+      error: 'Please verify your email address before performing this action.',
+    });
+    return;
+  }
+  next();
+}
+
+export function requireAdminAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.firebaseUid || !req.firebaseEmailVerified || !req.firebaseIsAdmin) {
+    res.status(403).json({
+      error: 'Administrator privileges with a verified account are required.',
+    });
+    return;
+  }
+  next();
 }

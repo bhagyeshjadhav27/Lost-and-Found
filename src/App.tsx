@@ -5,6 +5,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
 import { PortalProvider } from './context/PortalContext';
 import { ActivityPage } from './pages/ActivityPage';
+import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
 import { BrowsePage } from './pages/BrowsePage';
 import { HomePage } from './pages/HomePage';
@@ -64,6 +65,14 @@ export default function App() {
                   element={
                     <ProtectedRoute>
                       <ActivityPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin"
+                  element={
+                    <ProtectedRoute requireVerified requireAdmin>
+                      <AdminPage />
                     </ProtectedRoute>
                   }
                 />

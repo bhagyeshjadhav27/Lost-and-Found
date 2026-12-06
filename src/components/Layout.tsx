@@ -7,7 +7,7 @@ import { CampusAssistant } from './CampusAssistant';
 import { NotificationBell } from './NotificationBell';
 
 export const Layout: React.FC = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, isAdmin, logout } = useAuth();
   const { theme, toggleTheme, connectionState, connectionMessage, retryConnection } =
     usePortal();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -63,6 +63,11 @@ export const Layout: React.FC = () => {
             <NavLink to="/activity" className={({ isActive }) => navLinkClass(isActive)}>
               My Activity
             </NavLink>
+            {isAdmin && (
+              <NavLink to="/admin" className={({ isActive }) => navLinkClass(isActive)}>
+                Moderation
+              </NavLink>
+            )}
           </nav>
 
           {/* Zone 3: Auth info / notifications / primary action + mobile menu trigger */}
@@ -155,6 +160,15 @@ export const Layout: React.FC = () => {
               >
                 My Activity
               </Link>
+              {isAdmin && (
+                <Link
+                  to="/admin"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-lg px-3 py-2.5 text-sm font-medium text-[#1960A3] dark:text-[#A2C9FF] hover:bg-[#E8EEF7] dark:hover:bg-[#232D40]"
+                >
+                  Moderation
+                </Link>
+              )}
               <div className="pt-2 mt-2 border-t border-[#C4C6CF]/50 dark:border-[#2C384F] space-y-2">
                 {user ? (
                   <div className="flex items-center justify-between px-3 py-1.5 text-xs text-[#44474E] dark:text-[#C4C6CF]">

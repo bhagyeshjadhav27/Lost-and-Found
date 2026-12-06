@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -36,7 +37,11 @@ import {
   formatReadableFirestoreError,
   handleFirestoreError,
 } from '../lib/firestoreErrors';
+import { isSafeMediaUrl, sanitizeTextInput } from '../lib/sanitize';
+import { deleteUploadedImage } from '../lib/storage';
 import {
+  AdminAuditLog,
+  AdminModerationAction,
   CampusBuilding,
   CampusItem,
   ClaimSubmission,
@@ -89,6 +94,12 @@ interface PortalContextValue {
   dismissMatchSuggestion: (suggestionId: string) => Promise<void>;
   markNotificationRead: (notificationId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  adminModerateItem: (params: {
+    itemId: string;
+    action: Extract<AdminModerationAction, 'mark_returned' | 'reopen_item' | 'delete_item'>;
+    reason: string;
+  }) => Promise<void>;
+  fetchAdminAuditLogs: () => Promise<AdminAuditLog[]>;
   retryConnection: () => Promise<void>;
   stats: {
     lostCount: number;
@@ -205,7 +216,8 @@ function mapDocToNotification(
 }
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user } = useAuth();
+  const { user, emailVerified, isAdmin } = useAuth();
+  const recentSubmissionsRef = useRef<Map<string, number>>(new Map());
   const [items, setItems] = useState<CampusItem[]>([]);
   const [itemsLoading, setItemsLoading] = useState<boolean>(isFirebaseConfigured);
   const [itemsError, setItemsError] = useState<string | null>(null);
@@ -533,31 +545,64 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [items, user]
   );
 
+  const assertVerifiedUser = useCallback(() => {
+    if (!db || !user) {
+      throw new Error('You must be signed in to perform this action.');
+    }
+    if (!emailVerified) {
+      throw new Error('Please verify your email address before performing this action.');
+    }
+  }, [user, emailVerified]);
+
+  const assertNotDuplicate = useCallback((signature: string, label: string) => {
+    const now = Date.now();
+    const prev = recentSubmissionsRef.current.get(signature);
+    if (prev && now - prev < 15_000) {
+      throw new Error(`Duplicate ${label} detected. Please wait a moment before submitting again.`);
+    }
+    recentSubmissionsRef.current.set(signature, now);
+  }, []);
+
   const addReport = async (input: NewReportInput): Promise<CampusItem> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to submit a report.');
     }
 
+    const cleanName = sanitizeTextInput(input.itemName, 160);
+    const cleanDetail = sanitizeTextInput(input.locationDetail, 200);
+    const cleanDescription = sanitizeTextInput(input.description, 2000, true);
+    const cleanFeatures = sanitizeTextInput(input.distinguishingFeatures, 500);
+    const displayName =
+      sanitizeTextInput(
+        input.reporterDisplayName || user.displayName || 'Campus Student',
+        100
+      ) || 'Campus Student';
+
+    assertNotDuplicate(
+      `report:${user.uid}:${input.type}:${cleanName.toLowerCase()}:${cleanDetail.toLowerCase()}`,
+      'report submission'
+    );
+
     const reportId = `LF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
-    const pickupDesk = BUILDING_PICKUP_MAP[input.location];
-    const displayName = (
-      input.reporterDisplayName.trim() ||
-      user.displayName ||
-      'Campus Student'
-    ).slice(0, 100);
+    const pickupDesk = BUILDING_PICKUP_MAP[input.location] || 'From Where It Lost · Reception';
+    const safeImageUrl =
+      input.imageUrl && isSafeMediaUrl(input.imageUrl)
+        ? input.imageUrl.trim().slice(0, 2048)
+        : '';
 
     const payload = {
       id: reportId,
       userId: user.uid,
-      itemName: input.itemName.trim().slice(0, 160),
+      itemName: cleanName,
       category: input.category,
-      description: input.description.trim().slice(0, 2000),
+      description: cleanDescription,
       type: input.type,
       location: input.location,
-      locationDetail: input.locationDetail.trim().slice(0, 200),
-      distinguishingFeatures: input.distinguishingFeatures.trim().slice(0, 500),
+      locationDetail: cleanDetail,
+      distinguishingFeatures: cleanFeatures,
       date: input.date,
-      imageUrl: (input.imageUrl?.trim() || '').slice(0, 2048),
+      imageUrl: safeImageUrl,
       status: 'open' as ItemStatus,
       pickupDesk: pickupDesk.slice(0, 200),
       reporterDisplayName: displayName,
@@ -572,8 +617,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         actor: displayName,
         message: (
           input.type === 'lost'
-            ? `Submitted lost report for ${input.location} (${input.locationDetail.trim()}).`
-            : `Logged found item from ${input.location} (${input.locationDetail.trim()}).`
+            ? `Submitted lost report for ${input.location} (${cleanDetail}).`
+            : `Logged found item from ${input.location} (${cleanDetail}).`
         ).slice(0, 500),
         kind: 'reported',
         createdAt: serverTimestamp(),
@@ -600,25 +645,29 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateReport = async (itemId: string, input: UpdateReportInput): Promise<void> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to update a report.');
     }
 
     const itemRef = doc(db, 'items', itemId);
     const updatePayload: Record<string, unknown> = {
-      itemName: input.itemName.trim(),
+      itemName: sanitizeTextInput(input.itemName, 160),
       category: input.category,
       location: input.location,
-      locationDetail: input.locationDetail.trim(),
-      distinguishingFeatures: input.distinguishingFeatures.trim(),
+      locationDetail: sanitizeTextInput(input.locationDetail, 200),
+      distinguishingFeatures: sanitizeTextInput(input.distinguishingFeatures, 500),
       date: input.date,
-      description: input.description.trim(),
-      pickupDesk: BUILDING_PICKUP_MAP[input.location],
+      description: sanitizeTextInput(input.description, 2000, true),
+      pickupDesk: BUILDING_PICKUP_MAP[input.location] || 'From Where It Lost · Reception',
       updatedAt: serverTimestamp(),
     };
 
     if (input.imageUrl !== undefined) {
-      updatePayload.imageUrl = input.imageUrl.trim();
+      updatePayload.imageUrl =
+        input.imageUrl && isSafeMediaUrl(input.imageUrl)
+          ? input.imageUrl.trim().slice(0, 2048)
+          : '';
     }
     if (input.status !== undefined) {
       updatePayload.status = input.status;
@@ -632,18 +681,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteReport = async (itemId: string): Promise<void> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to delete a report.');
     }
 
+    const existingItem = items.find((i) => i.id === itemId);
     try {
       await deleteDoc(doc(db, 'items', itemId));
+      if (existingItem?.imageUrl) {
+        await deleteUploadedImage(existingItem.imageUrl);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `items/${itemId}`);
     }
   };
 
   const markAsReturned = async (itemId: string): Promise<void> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to mark a report as returned.');
     }
@@ -655,7 +710,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       await addDoc(collection(db, 'items', itemId, 'updates'), {
         authorId: user.uid,
-        actor: user.displayName || 'Report Owner',
+        actor: sanitizeTextInput(user.displayName || 'Report Owner', 100),
         message: 'Verified handoff complete. Item marked as returned.',
         kind: 'returned',
         createdAt: serverTimestamp(),
@@ -666,6 +721,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const reopenItem = async (itemId: string): Promise<void> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to reopen a report.');
     }
@@ -677,7 +733,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       await addDoc(collection(db, 'items', itemId, 'updates'), {
         authorId: user.uid,
-        actor: user.displayName || 'Report Owner',
+        actor: sanitizeTextInput(user.displayName || 'Report Owner', 100),
         message: 'Listing reopened for active campus search.',
         kind: 'reopened',
         createdAt: serverTimestamp(),
@@ -696,23 +752,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       verificationDetails: string;
     }
   ): Promise<void> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to submit an ownership claim.');
     }
 
+    assertNotDuplicate(`claim:${user.uid}:${itemId}`, 'claim submission');
+
     try {
       await addDoc(collection(db, 'items', itemId, 'claims'), {
         claimantId: user.uid,
-        claimantName: claim.claimantName.trim(),
-        claimantEmail: claim.claimantEmail.trim(),
-        studentId: claim.studentId.trim(),
-        verificationDetails: claim.verificationDetails.trim(),
+        claimantName: sanitizeTextInput(claim.claimantName, 100),
+        claimantEmail: sanitizeTextInput(claim.claimantEmail, 254),
+        studentId: sanitizeTextInput(claim.studentId, 40),
+        verificationDetails: sanitizeTextInput(claim.verificationDetails, 1500, true),
         createdAt: serverTimestamp(),
       });
 
       await addDoc(collection(db, 'items', itemId, 'updates'), {
         authorId: user.uid,
-        actor: claim.claimantName.trim(),
+        actor: sanitizeTextInput(claim.claimantName, 100),
         message: 'Submitted private ownership claim for verification.',
         kind: 'claim',
         createdAt: serverTimestamp(),
@@ -727,15 +786,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     actor: string,
     message: string
   ): Promise<void> => {
+    assertVerifiedUser();
     if (!db || !user) {
       throw new Error('You must be signed in to post an update.');
     }
 
+    const cleanMessage = sanitizeTextInput(message, 500);
+    assertNotDuplicate(
+      `sighting:${user.uid}:${itemId}:${cleanMessage.toLowerCase()}`,
+      'update'
+    );
+
     try {
       await addDoc(collection(db, 'items', itemId, 'updates'), {
         authorId: user.uid,
-        actor: actor.trim() || user.displayName || 'Campus Member',
-        message: message.trim(),
+        actor: sanitizeTextInput(actor || user.displayName || 'Campus Member', 100),
+        message: cleanMessage,
         kind: 'sighting',
         createdAt: serverTimestamp(),
       });
@@ -870,6 +936,92 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  const adminModerateItem = async ({
+    itemId,
+    action,
+    reason,
+  }: {
+    itemId: string;
+    action: Extract<AdminModerationAction, 'mark_returned' | 'reopen_item' | 'delete_item'>;
+    reason: string;
+  }): Promise<void> => {
+    assertVerifiedUser();
+    if (!db || !user || !isAdmin) {
+      throw new Error('Administrator privileges are required for moderation actions.');
+    }
+
+    const cleanReason = sanitizeTextInput(reason, 500);
+    if (cleanReason.length < 5) {
+      throw new Error('Provide an audit reason of at least 5 characters.');
+    }
+
+    const existingItem = items.find((i) => i.id === itemId);
+
+    try {
+      if (action === 'delete_item') {
+        await deleteDoc(doc(db, 'items', itemId));
+        if (existingItem?.imageUrl) {
+          await deleteUploadedImage(existingItem.imageUrl);
+        }
+      } else {
+        const nextStatus: ItemStatus = action === 'mark_returned' ? 'returned' : 'open';
+        await updateDoc(doc(db, 'items', itemId), {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(db, 'items', itemId, 'updates'), {
+          authorId: user.uid,
+          actor: 'Campus Administrator',
+          message: `Admin moderation (${action === 'mark_returned' ? 'marked returned' : 'reopened'}): ${cleanReason}`.slice(
+            0,
+            500
+          ),
+          kind: action === 'mark_returned' ? 'returned' : 'reopened',
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      const logId = `AL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+      await setDoc(doc(db, 'adminAuditLogs', logId), {
+        id: logId,
+        adminUid: user.uid,
+        adminEmail: (user.email || 'admin@campus.edu').slice(0, 254),
+        action,
+        targetItemId: itemId,
+        reason: cleanReason,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `adminAuditLogs/${itemId}`);
+    }
+  };
+
+  const fetchAdminAuditLogs = useCallback(async (): Promise<AdminAuditLog[]> => {
+    if (!db || !user || !isAdmin) return [];
+    try {
+      const q = query(
+        collection(db, 'adminAuditLogs'),
+        orderBy('createdAt', 'desc'),
+        limit(50)
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: typeof data.id === 'string' && data.id ? data.id : d.id,
+          adminUid: typeof data.adminUid === 'string' ? data.adminUid : '',
+          adminEmail: typeof data.adminEmail === 'string' ? data.adminEmail : '',
+          action: (data.action as AdminAuditLog['action']) || 'mark_returned',
+          targetItemId: typeof data.targetItemId === 'string' ? data.targetItemId : '',
+          reason: typeof data.reason === 'string' ? data.reason : '',
+          createdAt: timestampToIso(data.createdAt),
+        };
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'adminAuditLogs');
+    }
+  }, [user, isAdmin]);
+
   const stats = useMemo(() => {
     let lostCount = 0;
     let foundCount = 0;
@@ -924,6 +1076,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         dismissMatchSuggestion,
         markNotificationRead,
         markAllNotificationsRead,
+        adminModerateItem,
+        fetchAdminAuditLogs,
         retryConnection: checkConnection,
         stats,
       }}

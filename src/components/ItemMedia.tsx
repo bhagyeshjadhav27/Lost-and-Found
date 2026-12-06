@@ -7,6 +7,7 @@ import {
   Glasses,
   KeyRound,
 } from 'lucide-react';
+import { isSafeMediaUrl } from '../lib/sanitize';
 import { ItemCategory } from '../types/portal';
 
 interface ItemMediaProps {
@@ -33,14 +34,15 @@ export const ItemMedia: React.FC<ItemMediaProps> = ({
 }) => {
   const [hasError, setHasError] = useState(false);
   const Icon = CATEGORY_ICON_MAP[category];
+  const safeUrl = isSafeMediaUrl(imageUrl) ? imageUrl : null;
 
-  if (imageUrl && !hasError) {
+  if (safeUrl && !hasError) {
     return (
       <div
         className={`relative overflow-hidden bg-[#E8EEF7] dark:bg-[#1C2434] ${className}`}
       >
         <img
-          src={imageUrl}
+          src={safeUrl}
           alt={title}
           referrerPolicy="no-referrer"
           loading="lazy"

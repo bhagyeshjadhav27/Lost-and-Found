@@ -20,12 +20,34 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.admin == true ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'nitinjadhav2553@gmail.com'
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidImageUrl(url) {
+      return url is string
+        && url.size() <= 2048
+        && (
+          url == ''
+          || url.matches('^https://.*')
+          || url.matches('^/api/uploads/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|png|webp|gif)$')
+        );
     }
 
     function isValidUserProfile(data, userId) {
@@ -71,7 +93,7 @@ service cloud.firestore {
         && data.locationDetail is string && data.locationDetail.size() >= 3 && data.locationDetail.size() <= 200
         && data.distinguishingFeatures is string && data.distinguishingFeatures.size() <= 500
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
-        && data.imageUrl is string && data.imageUrl.size() <= 2048
+        && isValidImageUrl(data.imageUrl)
         && data.status in ['open', 'pending_claim', 'returned']
         && data.pickupDesk is string && data.pickupDesk.size() >= 3 && data.pickupDesk.size() <= 200
         && data.reporterDisplayName is string && data.reporterDisplayName.size() >= 2 && data.reporterDisplayName.size() <= 100
@@ -154,9 +176,43 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Private student profile documents (PII strictly restricted to owner)
+    function isValidAdminAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'adminUid', 'adminEmail', 'action', 'targetItemId', 'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'adminUid', 'adminEmail', 'action', 'targetItemId', 'reason', 'createdAt'
+        ])
+        && data.id == logId && isValidId(data.id)
+        && data.adminUid is string && data.adminUid.size() > 0 && data.adminUid.size() <= 128
+        && data.adminEmail is string && data.adminEmail.size() >= 5 && data.adminEmail.size() <= 254
+        && data.action in ['mark_returned', 'reopen_item', 'delete_item', 'dismiss_claim']
+        && isValidId(data.targetItemId)
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // Server-managed admin registry (zero client write access)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Immutable administrative moderation audit log
+    match /adminAuditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminAuditLog(incoming(), logId)
+        && incoming().adminUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Private student profile documents (PII strictly isolated; no role fields permitted)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -172,12 +228,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Public Campus Lost & Found items (strictly PII-free; ownership locked to userId)
+    // Public Campus Lost & Found items (strictly PII-free; verified-user writes; ownership locked)
     match /items/{itemId} {
       allow get: if isValidId(itemId);
       allow list: if true;
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedUser()
         && isValidId(itemId)
         && isValidItem(incoming(), itemId)
         && incoming().userId == request.auth.uid
@@ -185,26 +241,52 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isSignedIn()
+      allow update: if isVerifiedUser()
         && isValidId(itemId)
         && isValidItem(incoming(), itemId)
-        && existing().userId == request.auth.uid
         && incoming().userId == existing().userId
         && incoming().id == existing().id
         && incoming().type == existing().type
+        && incoming().reporterDisplayName == existing().reporterDisplayName
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'itemName', 'category', 'location', 'locationDetail',
-          'distinguishingFeatures', 'date', 'description',
-          'imageUrl', 'status', 'pickupDesk', 'updatedAt'
-        ]);
+        && (
+          // Admin moderation override
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'itemName', 'category', 'location', 'locationDetail',
+            'distinguishingFeatures', 'date', 'description',
+            'imageUrl', 'status', 'pickupDesk', 'updatedAt'
+          ]))
+          ||
+          // Owner edit on non-returned listing
+          (existing().userId == request.auth.uid
+            && existing().status != 'returned'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'itemName', 'category', 'location', 'locationDetail',
+              'distinguishingFeatures', 'date', 'description',
+              'imageUrl', 'status', 'pickupDesk', 'updatedAt'
+            ]))
+          ||
+          // Owner mark as returned (transitions into terminal returned state)
+          (existing().userId == request.auth.uid
+            && existing().status != 'returned'
+            && incoming().status == 'returned'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Owner reopen previously returned listing
+          (existing().userId == request.auth.uid
+            && existing().status == 'returned'
+            && incoming().status == 'open'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
 
-      allow delete: if isSignedIn()
-        && isValidId(itemId)
-        && existing().userId == request.auth.uid;
+      allow delete: if isValidId(itemId)
+        && (
+          (isVerifiedUser() && existing().userId == request.auth.uid)
+          || isAdmin()
+        );
 
-      // Protected ownership claims subcollection (PII restricted to claimant & report owner)
+      // Protected ownership claims subcollection (PII restricted to claimant, owner, or admin)
       match /claims/{claimId} {
         allow get: if isSignedIn()
           && isValidId(itemId)
@@ -212,6 +294,7 @@ service cloud.firestore {
           && (
             existing().claimantId == request.auth.uid
             || get(/databases/$(database)/documents/items/$(itemId)).data.userId == request.auth.uid
+            || isAdmin()
           );
 
         allow list: if isSignedIn()
@@ -219,20 +302,27 @@ service cloud.firestore {
           && (
             resource.data.claimantId == request.auth.uid
             || get(/databases/$(database)/documents/items/$(itemId)).data.userId == request.auth.uid
+            || isAdmin()
           );
 
-        allow create: if isSignedIn()
+        allow create: if isVerifiedUser()
           && isValidId(itemId)
           && isValidId(claimId)
           && isValidClaim(incoming())
           && incoming().claimantId == request.auth.uid
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/items/$(itemId));
+          && exists(/databases/$(database)/documents/items/$(itemId))
+          && get(/databases/$(database)/documents/items/$(itemId)).data.userId != request.auth.uid
+          && get(/databases/$(database)/documents/items/$(itemId)).data.status != 'returned';
 
-        allow update, delete: if isSignedIn()
-          && isValidId(itemId)
+        allow update: if false;
+
+        allow delete: if isValidId(itemId)
           && isValidId(claimId)
-          && existing().claimantId == request.auth.uid;
+          && (
+            (isVerifiedUser() && existing().claimantId == request.auth.uid)
+            || isAdmin()
+          );
       }
 
       // Chronological timeline updates subcollection
@@ -240,19 +330,25 @@ service cloud.firestore {
         allow get: if isValidId(itemId) && isValidId(updateId);
         allow list: if isValidId(itemId);
 
-        allow create: if isSignedIn()
+        allow create: if isVerifiedUser()
           && isValidId(itemId)
           && isValidId(updateId)
           && isValidItemUpdate(incoming())
           && incoming().authorId == request.auth.uid
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/items/$(itemId));
+          && exists(/databases/$(database)/documents/items/$(itemId))
+          && (
+            incoming().kind in ['claim', 'sighting']
+            || get(/databases/$(database)/documents/items/$(itemId)).data.userId == request.auth.uid
+            || isAdmin()
+          );
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(itemId) && isValidId(updateId);
       }
     }
 
-    // AI Smart Match Suggestions (accessible only to involved lost/found item owners)
+    // AI Smart Match Suggestions (accessible only to involved lost/found item owners or admin)
     match /matchSuggestions/{suggestionId} {
       allow get: if isSignedIn()
         && isValidId(suggestionId)
@@ -260,15 +356,17 @@ service cloud.firestore {
           resource == null
           || existing().lostUserId == request.auth.uid
           || existing().foundUserId == request.auth.uid
+          || isAdmin()
         );
 
       allow list: if isSignedIn()
         && (
           resource.data.lostUserId == request.auth.uid
           || resource.data.foundUserId == request.auth.uid
+          || isAdmin()
         );
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedUser()
         && isValidId(suggestionId)
         && isValidMatchSuggestion(incoming(), suggestionId)
         && incoming().status == 'suggested'
@@ -280,10 +378,10 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/items/$(incoming().lostItemId)).data.userId == incoming().lostUserId
         && get(/databases/$(database)/documents/items/$(incoming().foundItemId)).data.userId == incoming().foundUserId;
 
-      allow update: if isSignedIn()
+      allow update: if isVerifiedUser()
         && isValidId(suggestionId)
         && isValidMatchSuggestion(incoming(), suggestionId)
-        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid)
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid || isAdmin())
         && incoming().id == existing().id
         && incoming().lostItemId == existing().lostItemId
         && incoming().foundItemId == existing().foundItemId
@@ -297,9 +395,9 @@ service cloud.firestore {
           'status', 'confidenceScore', 'matchReason', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn()
+      allow delete: if isVerifiedUser()
         && isValidId(suggestionId)
-        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid);
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid || isAdmin());
     }
 
     // Smart Match Notifications (strictly scoped to recipient user)
@@ -314,7 +412,7 @@ service cloud.firestore {
       allow list: if isSignedIn()
         && resource.data.notificationUserId == request.auth.uid;
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedUser()
         && isValidId(notificationId)
         && isValidNotification(incoming(), notificationId)
         && incoming().senderUserId == request.auth.uid
@@ -332,7 +430,7 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isSignedIn()
+      allow update: if isVerifiedUser()
         && isValidId(notificationId)
         && isValidNotification(incoming(), notificationId)
         && existing().notificationUserId == request.auth.uid
@@ -347,7 +445,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
 
-      allow delete: if isSignedIn()
+      allow delete: if isVerifiedUser()
         && isValidId(notificationId)
         && existing().notificationUserId == request.auth.uid;
     }
