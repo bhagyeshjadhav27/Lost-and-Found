@@ -111,7 +111,7 @@ export const HomePage: React.FC = () => {
                   Main Library &amp; Campus Safety Network
                 </p>
                 <p className="mt-1 font-display text-lg font-semibold">
-                  Three staffed pickup desks across campus open seven days a week.
+                  Main Library Reception pickup desk open Monday through Friday.
                 </p>
               </div>
             </div>
@@ -296,10 +296,10 @@ export const HomePage: React.FC = () => {
               Campus Recovery Desks
             </h2>
             <p className="mt-2 text-sm text-[#44474E] dark:text-[#C4C6CF]">
-              Drop off found items or verify identity to collect held belongings at these staffed locations.
+              Drop off found items or verify identity to collect held belongings at our staffed campus reception desk.
             </p>
 
-            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="mt-6 grid grid-cols-1 gap-4 max-w-md">
               {CAMPUS_DESKS.map((desk) => (
                 <div
                   key={desk.building}

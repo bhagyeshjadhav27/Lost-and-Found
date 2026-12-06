@@ -997,7 +997,7 @@ export const ItemDetailPage: React.FC = () => {
                     type="text"
                     value={sightingMessage}
                     onChange={(e) => setSightingMessage(e.target.value)}
-                    placeholder="e.g., Turned in to Main Library Desk B at 4:15 PM"
+                    placeholder="e.g., Turned in to Main Library Reception at 4:15 PM"
                     aria-label="Sighting or handoff note"
                     className="sm:col-span-2 rounded-lg border border-[#C4C6CF] dark:border-[#2C384F] bg-[#F5F7FB] dark:bg-[#0F141D] px-3 py-2 text-sm text-[#1B1B1E] dark:text-[#E3E2E6]"
                   />

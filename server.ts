@@ -227,7 +227,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Campus Lost & Found server running on http://0.0.0.0:${PORT}`);
+    console.log(`JSPM Lost & Found server running on http://0.0.0.0:${PORT}`);
   });
 }
 
