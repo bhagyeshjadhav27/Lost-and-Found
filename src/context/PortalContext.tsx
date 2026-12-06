@@ -539,23 +539,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const reportId = `LF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
     const pickupDesk = BUILDING_PICKUP_MAP[input.location];
-    const displayName =
-      input.reporterDisplayName.trim() || user.displayName || 'Campus Student';
+    const displayName = (
+      input.reporterDisplayName.trim() ||
+      user.displayName ||
+      'Campus Student'
+    ).slice(0, 100);
 
     const payload = {
       id: reportId,
       userId: user.uid,
-      itemName: input.itemName.trim(),
+      itemName: input.itemName.trim().slice(0, 160),
       category: input.category,
-      description: input.description.trim(),
+      description: input.description.trim().slice(0, 2000),
       type: input.type,
       location: input.location,
-      locationDetail: input.locationDetail.trim(),
-      distinguishingFeatures: input.distinguishingFeatures.trim(),
+      locationDetail: input.locationDetail.trim().slice(0, 200),
+      distinguishingFeatures: input.distinguishingFeatures.trim().slice(0, 500),
       date: input.date,
-      imageUrl: input.imageUrl?.trim() || '',
+      imageUrl: (input.imageUrl?.trim() || '').slice(0, 2048),
       status: 'open' as ItemStatus,
-      pickupDesk,
+      pickupDesk: pickupDesk.slice(0, 200),
       reporterDisplayName: displayName,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -566,10 +569,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await addDoc(collection(db, 'items', reportId, 'updates'), {
         authorId: user.uid,
         actor: displayName,
-        message:
+        message: (
           input.type === 'lost'
             ? `Submitted lost report for ${input.location} (${input.locationDetail.trim()}).`
-            : `Logged found item from ${input.location} (${input.locationDetail.trim()}).`,
+            : `Logged found item from ${input.location} (${input.locationDetail.trim()}).`
+        ).slice(0, 500),
         kind: 'reported',
         createdAt: serverTimestamp(),
       });

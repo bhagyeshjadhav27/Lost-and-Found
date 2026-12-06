@@ -1,6 +1,15 @@
 import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import { Auth, getAuth } from 'firebase/auth';
-import { Firestore, doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  Firestore,
+  collection,
+  doc,
+  getDocFromServer,
+  getDocsFromServer,
+  getFirestore,
+  limit,
+  query,
+} from 'firebase/firestore';
 import { FirebaseStorage, getStorage } from 'firebase/storage';
 import appletFirebaseConfig from '../../firebase-applet-config.json';
 
@@ -109,7 +118,6 @@ export async function testFirestoreConnection(): Promise<{
 
   try {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
-    return { state: 'connected' };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (
@@ -122,9 +130,31 @@ export async function testFirestoreConnection(): Promise<{
         message: 'Unable to reach Cloud Firestore. Verify your Firebase project configuration and network connection.',
       };
     }
-    if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
-      // Server responded with permission check, meaning Firestore endpoint IS reachable
-      return { state: 'connected' };
+    if (
+      !msg.includes('permission-denied') &&
+      !msg.includes('Missing or insufficient permissions')
+    ) {
+      return {
+        state: 'error',
+        message: msg,
+      };
+    }
+  }
+
+  try {
+    await getDocsFromServer(query(collection(firestoreDb, 'items'), limit(1)));
+    return { state: 'connected' };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (
+      msg.includes('client is offline') ||
+      msg.includes('the client is offline') ||
+      msg.includes('Failed to get document because the client is offline')
+    ) {
+      return {
+        state: 'offline',
+        message: 'Unable to reach Cloud Firestore. Verify your Firebase project configuration and network connection.',
+      };
     }
     return {
       state: 'error',

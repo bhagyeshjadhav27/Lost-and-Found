@@ -38,7 +38,7 @@ export async function uploadItemImage(
   onProgress?: (percent: number) => void
 ): Promise<string> {
   if (!storage) {
-    throw new Error('Firebase Storage is not configured. Add VITE_FIREBASE_STORAGE_BUCKET to your .env file.');
+    throw new Error('Firebase Storage is not configured.');
   }
 
   const validation = validateItemImageFile(file);
@@ -68,6 +68,8 @@ export async function uploadItemImage(
           reject(new Error('Storage permission denied. Please verify you are signed in and Storage rules are deployed.'));
         } else if (error.code === 'storage/canceled') {
           reject(new Error('Image upload was canceled.'));
+        } else if (error.code === 'storage/unknown' || error.code === 'storage/bucket-not-found') {
+          reject(new Error('Firebase Storage is not enabled yet in Firebase Console. Open Storage -> Get Started and publish storage.rules.'));
         } else {
           reject(new Error(error.message || 'Failed to upload image to Firebase Storage.'));
         }
