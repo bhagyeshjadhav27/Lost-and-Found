@@ -1,6 +1,6 @@
 import { CampusBuilding, CampusDeskInfo, ItemCategory } from '../types/portal';
 
-export const HERO_CAMPUS_IMAGE = '/src/assets/images/hero_campus_quad_1796542683962.jpg';
+export const HERO_CAMPUS_IMAGE = '/assets/aistudio/image_f3d60cbd.png';
 
 export const ITEM_CATEGORIES: ItemCategory[] = [
   'Electronics',

@@ -101,7 +101,7 @@ export const HomePage: React.FC = () => {
             <div className="relative h-64 sm:h-80 lg:h-full min-h-[300px] overflow-hidden rounded-2xl border border-[#C4C6CF]/70 dark:border-[#2C384F] bg-[#161D2A]">
               <img
                 src={HERO_CAMPUS_IMAGE}
-                alt="University main library and central quad courtyard at dusk"
+                alt="Main campus building exterior with white dome entrance, lawn, and fountain"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
